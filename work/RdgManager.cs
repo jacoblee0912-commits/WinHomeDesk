@@ -9,6 +9,8 @@ using System.Windows.Forms;
 using System.Xml;
 
 public sealed class SurfaceEntry {
+    public XmlElement SourceServer;
+    public SurfaceEntry Original;
     public string Group, Name, Host;
     public string UserName="surface", Domain="";
     public int Port;
@@ -40,8 +42,9 @@ public static class SurfaceRdg {
                 if(numeric)throw new ArgumentException(prefix+L.T("IPv4 주소가 올바르지 않습니다."));
             }
             if(e.Port<1||e.Port>65535)throw new ArgumentException(prefix+L.T("포트는 1~65535 범위로 입력하세요."));
-            if(!endpoints.Add(e.Host+":"+e.Port))throw new ArgumentException(prefix+L.T("같은 주소와 포트가 이미 목록에 있습니다."));
-            if(!names.Add(e.Group+"\n"+e.Name))throw new ArgumentException(prefix+L.T("같은 그룹 안의 기기 이름은 다르게 지정하세요."));
+            bool preserved=e.SourceServer!=null && e.Original!=null;
+            if(!endpoints.Add(e.Host+":"+e.Port) && !(preserved && e.Host==e.Original.Host && e.Port==e.Original.Port))throw new ArgumentException(prefix+L.T("같은 주소와 포트가 이미 목록에 있습니다."));
+            if(!names.Add(e.Group+"\n"+e.Name) && !(preserved && e.Group==e.Original.Group && e.Name==e.Original.Name))throw new ArgumentException(prefix+L.T("같은 그룹 안의 기기 이름은 다르게 지정하세요."));
         }
     }
     static XmlElement Element(XmlNode parent,string name,string value) {
@@ -50,6 +53,7 @@ public static class SurfaceRdg {
     }
     public static XmlDocument Create(IList<SurfaceEntry> entries,string title) {
         Validate(entries);
+        foreach(var entry in entries)if(entry.SourceServer!=null)return RdgPreserve.CreateMany(entries,title);
         XmlDocument doc=new XmlDocument();doc.AppendChild(doc.CreateXmlDeclaration("1.0","utf-8",null));
         XmlElement root=Element(doc,"RDCMan",null);root.SetAttribute("programVersion","2.93");root.SetAttribute("schemaVersion","3");
         XmlElement file=Element(root,"file",null);Element(file,"credentialsProfiles",null);
@@ -116,6 +120,8 @@ public static class SurfaceRdg {
                 XmlElement credentials=p.SelectSingleNode("logonCredentials") as XmlElement;
                 if(credentials!=null&&credentials.GetAttribute("inherit")=="None") {entry.UserName=Value(credentials,"userName","");entry.Domain=Value(credentials,"domain","");break;}
             }
+            entry.SourceServer=(XmlElement)server;
+            entry.Original=new SurfaceEntry(entry.Group,entry.Name,entry.Host,entry.Port){UserName=entry.UserName,Domain=entry.Domain};
             list.Add(entry);
         }
         Validate(list);return list;
@@ -188,6 +194,7 @@ public sealed class RdgManagerForm:Form {
     readonly ComboBox importGroup=new ComboBox();
     readonly string currentHost;readonly int currentPort;
     readonly List<SurfaceEntry> currentEntries;
+    readonly HashSet<string> loadedRdgPaths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public RdgManagerForm(string host,int port):this(host,port,null) {}
     public RdgManagerForm(string host,int port,List<SurfaceEntry> entries) {
         currentEntries=entries;
@@ -213,7 +220,7 @@ public sealed class RdgManagerForm:Form {
         Button import=ButtonAt(L.T("RDP 파일 추가"),413,410,150);import.Click+=ImportRdp;
         Button save=ButtonAt(L.T("RDG 파일 저장"),573,410,150);save.Click+=SaveList;
         Button close=ButtonAt(L.T("닫기"),733,410,110);close.Click+=delegate{Close();};
-        Label help=new Label {Text=L.T("RDP 추가 그룹을 선택하거나 입력한 뒤 'RDP 파일 추가'에서 여러 파일을 선택하세요.\n기존 목록에 주소·포트·계정을 추가합니다. 같은 주소와 포트는 중복 추가하지 않습니다.\n암호·게이트웨이·자동 암호 입력창 설정은 가져오지 않습니다.\n저장한 RDG는 RDCMan의 File → Open으로 열고, 연결 시 Shift+Enter로 암호를 입력하세요.\nWinHomeDesk 계정은 surface / Domain 빈칸 / 기본 포트 3390입니다."),AutoSize=false,Location=new Point(18,458),Size=new Size(884,118),Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Bottom};Controls.Add(help);
+        Label help=new Label {Text=L.T("RDG 불러오기에서 여러 파일을 선택하면 현재 목록에 추가됩니다. 다시 눌러 더 추가할 수 있습니다.\nRDG의 화면·연결 설정과 암호화된 자격 증명은 유지됩니다. 같은 파일은 한 번만 불러옵니다.\n목록을 편집한 뒤 RDG 파일 저장을 누르면 하나의 RDG 파일로 저장됩니다.\nRDP 파일 추가는 주소·포트·계정만 가져옵니다. 필요 없는 행은 선택 행 삭제로 제거하세요.\n저장한 파일은 RDCMan의 File → Open으로 여세요."),AutoSize=false,Location=new Point(18,458),Size=new Size(884,118),Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Bottom};Controls.Add(help);
         AddCurrent();
     }
     Button ButtonAt(string text,int x,int y,int width) {
@@ -242,7 +249,10 @@ public sealed class RdgManagerForm:Form {
             if(row.IsNewRow)continue;
             int port;if(!Int32.TryParse(Convert.ToString(row.Cells[3].Value),out port))throw new ArgumentException((row.Index+1)+L.T("행: 포트를 숫자로 입력하세요."));
             SurfaceEntry entry=new SurfaceEntry(Convert.ToString(row.Cells[0].Value),Convert.ToString(row.Cells[1].Value),Convert.ToString(row.Cells[2].Value),port);
-            entry.UserName=Convert.ToString(row.Cells[4].Value);entry.Domain=Convert.ToString(row.Cells[5].Value);result.Add(entry);
+            entry.UserName=Convert.ToString(row.Cells[4].Value);entry.Domain=Convert.ToString(row.Cells[5].Value);
+            var loaded=row.Tag as SurfaceEntry;
+            if(loaded!=null){entry.SourceServer=loaded.SourceServer;entry.Original=loaded.Original;}
+            result.Add(entry);
         }
         if(!allowEmpty||result.Count>0)SurfaceRdg.Validate(result);return result;
     }
@@ -266,17 +276,34 @@ public sealed class RdgManagerForm:Form {
             using(SaveFileDialog d=new SaveFileDialog{Filter=L.T("RDCMan 그룹 파일|*.rdg"),FileName="WinHomeDesk-Surfaces.rdg"}) {
                 if(d.ShowDialog(this)!=DialogResult.OK)return;
                 SurfaceRdg.Save(d.FileName,rows,title.Text);
-                MessageBox.Show(this,L.T("저장했습니다.\n")+d.FileName+L.T("\n\n관리 PC의 RDCMan에서 File → Open으로 여세요.\n각 서버의 Logon Credentials에 전용 암호를 입력하면 연결할 수 있습니다.\n이 파일에는 암호가 저장되지 않습니다."),L.T("RDG 저장 완료"));
+                MessageBox.Show(this,L.T("저장했습니다.\n")+d.FileName+L.T("\n\n새 기기는 RDCMan에서 접속 암호를 입력하세요. 불러온 RDG의 기존 설정과 암호화된 자격 증명은 유지됩니다."),L.T("RDG 저장 완료"));
             }
         }catch(Exception ex){MessageBox.Show(this,ex.Message,L.T("목록 확인"));}
     }
+    public int AppendRdgFiles(string[] selectedPaths) {
+                var existing=ReadRows(true);
+                var added=new List<SurfaceEntry>();
+                var paths=new HashSet<string>(loadedRdgPaths,StringComparer.OrdinalIgnoreCase);
+                foreach(string selected in selectedPaths) {
+                    string path=Path.GetFullPath(selected);
+                    if(!paths.Add(path))continue;
+                    string loadedTitle;
+                    added.AddRange(SurfaceRdg.Load(path,out loadedTitle));
+                }
+                if(added.Count==0)return 0;
+                var candidate=new List<SurfaceEntry>(existing);candidate.AddRange(added);
+                // Validate the entire import before changing the grid, including
+                // encryption/profile compatibility. No temporary RDG is written.
+                SurfaceRdg.Create(candidate,title.Text);
+                foreach(var row in added){int index=grid.Rows.Add(row.Group,row.Name,row.Host,row.Port,row.UserName,row.Domain);grid.Rows[index].Tag=row;}
+                loadedRdgPaths.Clear();foreach(string path in paths)loadedRdgPaths.Add(path);
+                RefreshGroups();return added.Count;
+    }
     void LoadList(object sender,EventArgs e) {
-        using(OpenFileDialog d=new OpenFileDialog{Filter=L.T("RDCMan 그룹 파일|*.rdg")}) {
+        using(OpenFileDialog d=new OpenFileDialog{Filter=L.T("RDCMan 그룹 파일|*.rdg"),Multiselect=true,Title=L.T("추가할 RDG 파일을 선택하세요. 여러 파일을 선택할 수 있습니다.")}) {
             if(d.ShowDialog(this)!=DialogResult.OK)return;
             try {
-                string loadedTitle;List<SurfaceEntry> rows=SurfaceRdg.Load(d.FileName,out loadedTitle);
-                if(MessageBox.Show(this,L.T("현재 표를 선택한 파일의 기기 목록으로 바꿉니다.\n그룹·기기명·주소·포트·계정만 가져오며, 암호와 기타 RDCMan 설정은 가져오지 않습니다.\n원본 파일을 보존하려면 다른 이름으로 저장하세요."),L.T("목록 불러오기"),MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-                grid.Rows.Clear();foreach(SurfaceEntry row in rows)grid.Rows.Add(row.Group,row.Name,row.Host,row.Port,row.UserName,row.Domain);title.Text=loadedTitle;RefreshGroups();
+                if(AppendRdgFiles(d.FileNames)==0)MessageBox.Show(this,L.T("추가할 기기가 없습니다. 이미 불러온 파일은 제외했습니다."));
             }catch(Exception ex){MessageBox.Show(this,ex.Message,L.T("목록 확인"));}
         }
     }

@@ -1,14 +1,19 @@
 # WinHomeDesk
 
-Current source **0.3.7-local** adds bidirectional Unicode text and file/folder clipboard transfer. [Usage and verification limits](docs/CLIPBOARD.en.md). A user confirmed successful text and file transfer with RDCMan 2.93 on 0.3.7. This is a user-reported result, not a full client compatibility certification.
-
-Previous source **0.3.3-local** includes Windows multi-monitor H.264, separate monitor connections, and settings/cursor fixes. [English usage and validation](docs/WINDOWS_MULTIMONITOR.en.md) · [한국어](docs/WINDOWS_MULTIMONITOR.ko.md). Check the version on [GitHub Releases](https://github.com/jacoblee0912-commits/WinHomeDesk/releases) before downloading binaries.
-
 [한국어](README.md) | **English**
 
-WinHomeDesk is an experimental, standalone FreeRDP-based server for sharing the currently signed-in Windows desktop. It targets **Windows 11 Home x64**, including Surface Pro 8 and x64 Surface Pro 9 devices. The current source version is **0.3.7-local**.
+WinHomeDesk is an experimental FreeRDP server that shares the current Windows 11 Home x64 desktop with RDCMan or Remote Desktop Connection. It uses the existing session and leaves Windows system files unchanged.
 
-It does not use RDPWrap or patch Windows Remote Desktop Services. It shares an existing desktop; it does not create separate Windows user sessions. Access before sign-in, the lock screen, UAC secure desktop and sleeping PCs is not supported.
+## 0.4.13-preview
+
+[Windows x64 download](https://github.com/jacoblee0912-commits/WinHomeDesk/releases/tag/v0.4.13-preview) · [Usage](docs/INTEGRATED.en.md) · [Clipboard troubleshooting](docs/CLIPBOARD.en.md)
+
+- Excel values from the monitoring PC are requested on the first remote read. Unicode text takes priority over DIB previews in file-free mixed offers. Transfer the workbook to retain formulas and formatting.
+- Share text, images and files. Load multiple RDG files and save a combined file with existing settings.
+- Exit the old tray app on each server, extract the entire ZIP to a new folder, start the app and reconnect. Open `Manual.html` for the offline Korean manual.
+- 64 clipboard regression checks passed. One isolated Windows clipboard check was skipped. Live Excel and RDCMan validation is pending.
+
+> Regular mode shares the signed-in desktop. Sign-in, lock and UAC transitions in the [optional service](docs/SERVICE.en.md) still need hardware testing. The service disables clipboard sharing and audio. Use a trusted LAN or VPN.
 
 ## What's new in 0.3.0
 

@@ -66,7 +66,7 @@ endif()
 
 if(WIN32)
   list(APPEND SRCS shadow_clipboard.cpp)
-  list(APPEND LIBS ole32 shell32 uuid user32)
+  list(APPEND LIBS ole32 shell32 uuid user32 windowscodecs)
 endif()
 
 addtargetwithresourcefile(${MODULE_NAME} "FALSE" "${FREERDP_VERSION}" SRCS)

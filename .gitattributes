@@ -7,3 +7,4 @@
 *.ico binary
 *.png binary
 *.pdf binary
+manual-web/dist/* text eol=lf

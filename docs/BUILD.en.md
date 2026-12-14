@@ -67,3 +67,35 @@ Clipboard file locking and COM wait regression (no OS clipboard changes):
 ```powershell
 python work/test037.py --compiler <clang++.exe> --runtime <packaged-engine-directory>
 ```
+
+## 0.4.7 clipboard engine rebuild
+
+Rebuild the native engine with `work/Build.ps1`, then run `python work/test047.py --compiler <clang++.exe> --runtime <staged-engine-folder>`.
+The regression suite does not change the user's clipboard. Use `python work/package043.py --base <verified-base.zip> --native-build work/build --output <empty-output-folder>` to include the rebuilt engine and all FreeRDP/WinPR DLLs. The reviewed manual gate still applies.
+
+## 0.4.8 image clipboard regression
+
+Rebuild the native engine and GUI. Run `python work/test048.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`.
+The suite validates DIB/DIBV5/PNG bytes, remote PNG IDs, malformed/oversized inputs, publication retries, duplicate suppression and text/file compatibility. OS clipboard tests require an isolated window station; if unavailable, they report SKIP and never write the interactive clipboard. Package with `work/package043.py --native-build work/build` and the reviewed manual gate.
+
+## 0.4.9 browser image readiness
+
+Run `python work/test049.py --compiler <clang++.exe> --runtime <packaged-engine-directory>` after rebuilding. Added tests verify bounded image materialization retries, newer clipboard ownership cancellation, persistent bytes, and exclusion of file-streaming objects. Real browser/editor verification is separate.
+
+## 0.4.10 image normalization
+
+The shadow clipboard bridge links the Windows system `windowscodecs` library. Run `python work/test050.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Tests use actual WIC codecs with mocked clipboard ownership; they never write the user clipboard. Actual Naver Blog direct pasting remains a field check.
+
+## 0.4.11 native image publication
+
+Run `python work/test051.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Actual WIC codecs are exercised; clipboard publication boundaries are mocked to avoid user clipboard changes. Tests include partial SetClipboardData failure, locked sequence recheck, mixed text/image, transient contention and newer-copy cancellation. Record server Chrome recopy success separately from direct server-paste verification.
+
+## 0.4.12 rich local clipboard echo protection
+
+Run `python work/test052.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Added tests retain private application-format handles across three peer echoes with real WIC normalization, and verify that genuinely new text/images still publish. This is not an actual Excel UI test.
+
+## 0.4.13 Excel clipboard
+
+`python work/test053.py --compiler <clang++.exe> --runtime <engine>`
+
+Runs deferred request, cell value and owner checks with prior clipboard regressions. The OS clipboard test is skipped if isolation is unavailable.

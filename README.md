@@ -1,12 +1,19 @@
 # WinHomeDesk
 
-현재 소스 **0.3.7-local**: 양방향 텍스트·파일 복사/붙여넣기를 추가했습니다. [사용법과 검증 한계](docs/CLIPBOARD.ko.md). 이전 0.3.3 변경: Windows 멀티 모니터 H.264, 모니터별 개별 연결, 환경 설정 오류 및 커서 깜빡임 대응을 포함합니다. [한국어 사용 안내와 검증 범위](docs/WINDOWS_MULTIMONITOR.ko.md) · [English](docs/WINDOWS_MULTIMONITOR.en.md). 실행 파일은 [GitHub Releases](https://github.com/jacoblee0912-commits/WinHomeDesk/releases)에서 버전을 확인해 내려받으세요.
-
 **한국어** | [English](README.en.md)
 
-Windows 11 Home x64에서 현재 로그인한 데스크톱을 공유하는 FreeRDP 기반 독립 RDP 서버입니다. SurfaceDesk라는 이름으로 시작했으며 현재 소스 버전은 **0.3.7-local**입니다.
+Windows 11 Home x64에서 현재 데스크톱을 공유하는 FreeRDP 기반 독립 RDP 서버입니다. RDCMan과 Windows 원격 데스크톱 연결에서 사용할 수 있습니다. 별도 사용자 세션을 만들거나 Windows 시스템 파일을 변경하지 않습니다.
 
-> 개발 중인 실험 버전입니다. 로그인 전·잠금 화면·UAC 보안 화면·절전 상태 접속은 지원하지 않습니다. Windows 내장 RDP와 별도의 구현이며 독립 Windows 사용자 세션을 생성하지 않습니다.
+## 0.4.13-preview
+
+[Windows x64 다운로드](https://github.com/jacoblee0912-commits/WinHomeDesk/releases/tag/v0.4.13-preview) · [사용 안내](docs/INTEGRATED.ko.md) · [클립보드 문제 해결](docs/CLIPBOARD.ko.md)
+
+- 모니터링 PC에서 복사한 Excel 셀은 원격 앱이 데이터를 읽을 때 값을 요청합니다. 파일 없이 유니코드와 DIB가 함께 들어오면 텍스트를 우선합니다. 수식과 서식이 필요하면 통합 문서 파일을 옮기세요.
+- 텍스트·이미지·파일 복사와 여러 RDG 파일 불러오기 및 설정 유지 저장을 지원합니다.
+- 각 서버에서 기존 프로그램을 트레이까지 종료하고 ZIP 전체를 새 폴더에 풀어 실행한 뒤 다시 연결하세요. 오프라인 매뉴얼은 ZIP의 `Manual.html`에서 엽니다.
+- 클립보드 회귀 시험 64개를 통과했습니다. 격리 Windows 클립보드 시험 1개는 생략했으며 실제 Excel과 RDCMan 조합은 확인이 필요합니다.
+
+> 일반 모드는 로그인한 데스크톱에서 사용합니다. [선택형 서비스](docs/SERVICE.ko.md)의 로그인·잠금·UAC 화면 전환은 실기 검증이 남아 있습니다. 서비스 모드에서는 클립보드와 소리가 비활성화됩니다. 신뢰하는 LAN이나 VPN에서 사용하세요.
 
 ## 0.3.0: 한국어 / English 선택
 
@@ -14,7 +21,7 @@ Windows 11 Home x64에서 현재 로그인한 데스크톱을 공유하는 FreeR
 
 ## 주요 기능
 
-- Unicode 텍스트·파일·폴더 양방향 복사/붙여넣기 (실험 기능, 0.3.7에서 RDCMan 2.93 사용자가 텍스트·파일 전송 성공 확인)
+- Unicode 텍스트·이미지·파일·폴더 양방향 복사/붙여넣기 (실험 기능, 0.3.7에서 RDCMan 2.93 사용자가 텍스트·파일 전송 성공 확인)
 
 - 주 모니터 / 모든 모니터 통합 / 모니터별 개별 연결 선택
 - 모니터별 H.264 전송, 연속 포트 배정, RDCMan 2.93·3.22용 RDG 생성

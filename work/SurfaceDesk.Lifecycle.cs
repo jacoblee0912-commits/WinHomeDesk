@@ -135,7 +135,7 @@ public sealed partial class SurfaceDesk {
     Form CreateOptionsDialog(IStartupRegistration registration) {
         string startupCommand=registration.Read();
         bool loginEnabled=startupCommand!=null;
-        var dialog=new Form {Text=L.T("WinHomeDesk — 환경 설정"),Icon=Icon,ClientSize=new Size(590,585),Font=Font,
+        var dialog=new Form {Text=L.T("WinHomeDesk — 환경 설정"),Icon=Icon,ClientSize=new Size(590,655),Font=Font,
             FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent};
             dialog.Controls.Add(new Label {Text=L.T("창의 X 버튼은 트레이로 숨깁니다. 완전 종료는 트레이 메뉴에서 합니다."),AutoSize=true,Location=new Point(18,18)});
             var login=new CheckBox {Name="LoginStartup",Text=L.T("Windows 로그인 시 트레이에서 자동 실행"),AutoSize=true,Location=new Point(20,61)};
@@ -159,11 +159,16 @@ public sealed partial class SurfaceDesk {
             dialog.Controls.Add(chooseClient);
             var clientLog=new Button {Text=L.T("한글 보정 로그 열기"),Location=new Point(20,422),Size=new Size(190,32)};
             clientLog.Click+=delegate{OpenClientLog();};dialog.Controls.Add(clientLog);
-            var clipboard=new CheckBox {Name="ClipboardEnabled",Text=L.T("텍스트·파일 복사/붙여넣기 허용 (서버 재시작 후 적용)"),Checked=preferences.ClipboardEnabled,AutoSize=true,Location=new Point(20,465)};
+            var clipboard=new CheckBox {Name="ClipboardEnabled",Text=L.T("텍스트·이미지·파일 복사/붙여넣기 (서버 재시작 후 적용)"),Checked=preferences.ClipboardEnabled,AutoSize=true,Location=new Point(20,465)};
             dialog.Controls.Add(clipboard);
             dialog.Controls.Add(new Label {Text=L.T("모니터별 연결에서는 첫 번째 모니터 연결을 유지하세요."),Location=new Point(20,497),Size=new Size(550,30)});
-            var save=new Button {Text=L.T("설정 저장"),Location=new Point(340,540),Size=new Size(110,32)};
-            var cancel=new Button {Text=L.T("취소"),DialogResult=DialogResult.Cancel,Location=new Point(462,540),Size=new Size(110,32)};
+            var serviceOptions=new Button {Name="ServiceOptions",Text=L.T("로그인 전·잠금·UAC 서비스 설정…"),Location=new Point(20,534),Size=new Size(385,32)};
+            serviceOptions.Click+=delegate{ShowServiceOptions(dialog);};dialog.Controls.Add(serviceOptions);
+            var removeService=new Button {Name="RemoveService",Text=L.T("서비스 삭제"),Location=new Point(417,534),Size=new Size(153,32)};
+            removeService.Click+=delegate{RemoveOptionalService(dialog);};dialog.Controls.Add(removeService);
+            dialog.Controls.Add(new Label {Text=L.T("선택 설치 · 별도 포트 3391 · 기존 서버와 독립적으로 실행됩니다."),Location=new Point(20,574),Size=new Size(550,28),Font=new Font(Font.FontFamily,9)});
+            var save=new Button {Text=L.T("설정 저장"),Location=new Point(340,610),Size=new Size(110,32)};
+            var cancel=new Button {Text=L.T("취소"),DialogResult=DialogResult.Cancel,Location=new Point(462,610),Size=new Size(110,32)};
             save.Click+=delegate {
                 try {
                     var next=CurrentOptions(server.Checked);next.StartupElevated=login.Checked&&admin.Checked;next.RightAltHangul=rightAlt.Checked;next.ClipboardEnabled=clipboard.Checked;next.RdcManPath=clientPath;

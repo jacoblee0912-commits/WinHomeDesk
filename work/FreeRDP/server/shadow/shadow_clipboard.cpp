@@ -16,18 +16,35 @@
 #include <map>
 #include <set>
 #include <cstdio>
+#include "shadow_clipboard_image.h"
+#include "shadow_clipboard_normalize.h"
 
 namespace whdclip {
 constexpr UINT APPLY = WM_APP + 71;
+constexpr UINT RETRY = WM_APP + 72;
 constexpr size_t MAX_TEXT = 16 * 1024 * 1024, MAX_FILES = 4096, CHUNK = 1024 * 1024;
 struct File {
     FILEDESCRIPTORW descriptor{};
     HANDLE handle = INVALID_HANDLE_VALUE;
     ~File() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
 };
-struct Snapshot { std::vector<BYTE> text; std::vector<std::shared_ptr<File>> files; };
+struct Snapshot { std::vector<BYTE> text; std::vector<std::shared_ptr<File>> files; Images images; };
 struct FileLease;
-struct Formats { UINT32 text=0, files=0; UINT64 generation=0; DWORD sequence=0; std::shared_ptr<FileLease> lease; };
+struct Formats { UINT32 text=0, files=0; UINT64 generation=0; DWORD sequence=0; std::shared_ptr<FileLease> lease; std::map<UINT,UINT> images; bool deferredText=false; };
+static bool cellFormat(const char* name) {
+    if(!name)return false;
+    for(const char* tag:{"Biff12","Biff8","Biff5","Biff4","Biff3","Biff","XML Spreadsheet","XML Spreadsheet 2003","Sylk","CSV"})
+        if(!_stricmp(name,tag))return true;
+    return false;
+}
+// Inspect names only. Asking Excel to render a preview can be expensive.
+static bool localCells() {
+    for(UINT id=EnumClipboardFormats(0);id;id=EnumClipboardFormats(id)){
+        char name[128]{};
+        if(id>=0xc000&&GetClipboardFormatNameA(id,name,sizeof(name))&&cellFormat(name))return true;
+    }
+    return false;
+}
 struct State {
     CliprdrServerContext* channel=nullptr;
     std::mutex send, data;
@@ -44,6 +61,8 @@ struct State {
     UINT descriptor=RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW);
     UINT contents=RegisterClipboardFormatW(CFSTR_FILECONTENTS);
     UINT effect=RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+    UINT png=RegisterClipboardFormatW(L"PNG");
+    size_t responseLimit=MAX_TEXT;
     UINT32 serial=0, expectedStream=0;
     int pending=0;
     bool responseOK=false;
@@ -168,12 +187,12 @@ static bool validDescriptors(const std::vector<BYTE>& bytes) {
     return true;
 }
 static bool fetch(const std::shared_ptr<State>& s,UINT64 generation,UINT format,UINT index,
-                  UINT64 offset,UINT amount,std::vector<BYTE>& result,UINT fileFlags=FILECONTENTS_RANGE,const std::shared_ptr<FileLease>& lease={}) {
+                  UINT64 offset,UINT amount,std::vector<BYTE>& result,UINT fileFlags=FILECONTENTS_RANGE,const std::shared_ptr<FileLease>& lease={},size_t limit=MAX_TEXT) {
     RequestGuard single(s->requesting);
     if(!single.acquired){log("request-busy; paste again");return false;}
     if((format&&s->poisoned)||!s->active||generation!=s->generation){log("request-rejected stale/disconnected or waiting for late format reply");return false;}
     ResetEvent(s->reply);
-    {std::lock_guard<std::mutex> lock(s->data);s->pending=format?1:2;s->expectedStream=++s->serial;s->response.clear();s->responseOK=false;}
+    {std::lock_guard<std::mutex> lock(s->data);s->pending=format?1:2;s->expectedStream=++s->serial;s->response.clear();s->responseOK=false;s->responseLimit=std::min(limit,MAX_IMAGE);}
     UINT rc=ERROR_OPERATION_ABORTED;
     { std::lock_guard<std::mutex> lock(s->send);
       if(s->channel && WaitForSingleObject(s->stopped,0)!=WAIT_OBJECT_0) {
@@ -238,23 +257,43 @@ static HRESULT globalMedium(const void* bytes,size_t length,STGMEDIUM* medium) {
     medium->tymed=TYMED_HGLOBAL;medium->u.hGlobal=h;medium->pUnkForRelease=nullptr;return S_OK;
 }
 class RemoteData final:public IDataObject {
-    std::atomic<ULONG> refs{1};std::shared_ptr<State> s;Formats formats;std::vector<BYTE> fileList,textData;
+    std::atomic<ULONG> refs{1};std::shared_ptr<State> s;Formats formats;std::vector<BYTE> fileList,textData;Images imageData;
+    std::atomic<unsigned> imageReads{0};
 public:
-    RemoteData(std::shared_ptr<State> state,Formats f,std::vector<BYTE> text={},std::vector<BYTE> files={}):s(state),formats(f),fileList(std::move(files)),textData(std::move(text)){}
+    RemoteData(std::shared_ptr<State> state,Formats f,std::vector<BYTE> text={},std::vector<BYTE> files={},Images images={}):s(state),formats(f),fileList(std::move(files)),textData(std::move(text)),imageData(std::move(images)){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override {if(!out)return E_POINTER;*out=nullptr;if(iid==IID_IUnknown||iid==IID_IDataObject){*out=this;AddRef();return S_OK;}return E_NOINTERFACE;}
     ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}
     ULONG STDMETHODCALLTYPE Release()override{ULONG n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* f)override {
         if(!f)return E_POINTER;if(f->dwAspect!=DVASPECT_CONTENT)return DV_E_DVASPECT;
+        if(imageData.count(f->cfFormat))return (f->tymed&TYMED_HGLOBAL)&&f->lindex==-1?S_OK:DV_E_FORMATETC;
         if(f->cfFormat==s->contents&&formats.files)return(f->tymed&TYMED_ISTREAM)&&f->lindex>=-1?S_OK:DV_E_FORMATETC;
         if((f->cfFormat==CF_UNICODETEXT&&formats.text)||(formats.files&&(f->cfFormat==s->descriptor||f->cfFormat==s->effect)))return(f->tymed&TYMED_HGLOBAL)?S_OK:DV_E_TYMED;
         return DV_E_FORMATETC;
     }
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* f,STGMEDIUM* medium)override {
-        if(!medium)return E_POINTER;*medium={};HRESULT hr=QueryGetData(f);if(FAILED(hr))return hr;
-        if(!s->active||formats.generation!=s->generation)return DV_E_FORMATETC;
-        if(f->cfFormat==CF_UNICODETEXT){if(textData.empty()&&!fetch(s,formats.generation,formats.text,0,0,0,textData))return E_FAIL;
+        if(!medium)return E_POINTER;*medium={};HRESULT hr=QueryGetData(f);
+        if(f&&!imageData.empty()&&imageReads.fetch_add(1)<8){fprintf(stderr,"WinHomeDesk CLIPBOARD image-render format=%u medium=%lu index=%ld query=0x%08lx\n",f->cfFormat,(unsigned long)f->tymed,(long)f->lindex,(unsigned long)hr);fflush(stderr);}
+        if(FAILED(hr))return hr;
+        if(!s->active)return DV_E_FORMATETC;
+        auto image=imageData.find(f->cfFormat);
+        if(image!=imageData.end())return globalMedium(image->second->data(),image->second->size(),medium);
+        // Cached text is an immutable snapshot. A new format notification must
+        // not break readers still holding this object (including another RDP peer).
+        if(f->cfFormat==CF_UNICODETEXT){
+            if(textData.empty()){
+                std::vector<BYTE> value;
+                if(!fetch(s,formats.generation,formats.text,0,0,0,value)||value.size()%2||
+                   formats.generation!=s->generation||!s->active)return E_FAIL;
+                size_t end=0;
+                while(end<value.size()&&(value[end]||value[end+1]))end+=2;
+                if(end==value.size())return E_FAIL;
+                value.resize(end+2);
+                textData=std::move(value);
+                if(formats.deferredText)log("Unicode text rendered on demand");
+            }
             if(textData.size()<2||textData.size()%2||textData[textData.size()-1]||textData[textData.size()-2])return E_FAIL;return globalMedium(textData.data(),textData.size(),medium);}
+        if(formats.generation!=s->generation)return DV_E_FORMATETC;
         if(f->cfFormat==s->effect){DWORD effect=DROPEFFECT_COPY;return globalMedium(&effect,4,medium);}
         if(fileList.empty()){if(!fetch(s,formats.generation,formats.files,0,0,0,fileList)||!validDescriptors(fileList)){fileList.clear();return E_FAIL;}}
         if(f->cfFormat==s->descriptor)return globalMedium(fileList.data(),fileList.size(),medium);
@@ -274,9 +313,11 @@ public:
     }
     HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** out)override {
         if(!out)return E_POINTER;*out=nullptr;if(direction!=DATADIR_GET)return E_NOTIMPL;
-        FORMATETC list[4]{};UINT n=0;
+        FORMATETC list[7]{};UINT n=0;
         auto add=[&](UINT format,DWORD medium,LONG index){list[n++]={(CLIPFORMAT)format,nullptr,DVASPECT_CONTENT,index,medium};};
         if(formats.text)add(CF_UNICODETEXT,TYMED_HGLOBAL,-1);
+        if(imageData.count(s->png))add(s->png,TYMED_HGLOBAL,-1);
+        for(const auto& image:imageData)if(image.first!=s->png)add(image.first,TYMED_HGLOBAL,-1);
         if(formats.files){add(s->descriptor,TYMED_HGLOBAL,-1);add(s->contents,TYMED_ISTREAM,-1);add(s->effect,TYMED_HGLOBAL,-1);}
         return SHCreateStdEnumFmtEtc(n,list,out);
     }
@@ -288,58 +329,224 @@ public:
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**)override{return OLE_E_ADVISENOTSUPPORTED;}
 };
 // Resolve small format data BEFORE publishing a delayed-rendering OLE object.
-// A paste callback must not be the first place that discovers a missing response.
-static bool prepare(const std::shared_ptr<State>& s,Formats& f,std::vector<BYTE>& text,std::vector<BYTE>& files) {
-    bool offered=f.text||f.files;
+// Preload ordinary copies. Mixed spreadsheet offers use delayed rendering.
+static bool prepare(const std::shared_ptr<State>& s,Formats& f,std::vector<BYTE>& text,std::vector<BYTE>& files,Images* images=nullptr) {
+    if(f.deferredText){text.clear();files.clear();if(images)images->clear();return true;}
+    bool offered=f.text||f.files||!f.images.empty();
     if(f.text&&(!fetch(s,f.generation,f.text,0,0,0,text)||text.size()<2||text.size()%2||text[text.size()-1]||text[text.size()-2])){f.text=0;text.clear();}
     if(f.files&&(!lockFiles(s,f)||!fetch(s,f.generation,f.files,0,0,0,files)||!validDescriptors(files))){f.files=0;files.clear();f.lease.reset();}
-    return !offered||f.text||f.files;
+    if(images){
+        images->clear();size_t total=0;
+        for(auto i=f.images.begin();i!=f.images.end();){
+            std::vector<BYTE> bytes;size_t length=0;
+            if(fetch(s,f.generation,i->second,0,0,0,bytes,FILECONTENTS_RANGE,{},MAX_IMAGE))length=imageLength(i->first,s->png,bytes.data(),bytes.size());
+            if(!length||length>MAX_IMAGES-total){log("image rejected (unsupported, invalid, oversized or unavailable)");i=f.images.erase(i);continue;}
+            bytes.resize(length);total+=length;(*images)[i->first]=std::make_shared<const std::vector<BYTE>>(std::move(bytes));++i;
+        }
+    }
+    return !offered||f.text||f.files||(images&&!images->empty());
 }
-struct Window { std::shared_ptr<State> s;IDataObject* remote=nullptr;DWORD sequence=0;bool applying=false; };
+struct Window {
+    std::shared_ptr<State> s;IDataObject* remote=nullptr;DWORD sequence=0;bool applying=false;
+    std::unique_ptr<Formats> incoming;
+    std::vector<BYTE> text,files;
+    Images images,originalImages;
+    bool prepared=false;
+    unsigned attempts=0;
+    bool imageFlush=false;
+    unsigned flushAttempts=0;
+};
+static void cancelImageFlush(Window& w){w.imageFlush=false;w.flushAttempts=0;KillTimer(w.s->window,3);}
+static HRESULT publishNativeImages(Window& w){
+    // Gather cached HGLOBALs before opening/emptying the clipboard. This path is
+    // only called for image offers without files; it never requests file streams.
+    struct Rendered {
+        IEnumFORMATETC* formats=nullptr;STGMEDIUM data[4]{};UINT ids[4]{};unsigned count=0;
+        ~Rendered(){if(formats)formats->Release();for(auto& m:data)if(m.tymed)ReleaseStgMedium(&m);}
+    } rendered;
+    HRESULT hr=w.remote->EnumFormatEtc(DATADIR_GET,&rendered.formats);if(FAILED(hr))return hr;
+    FORMATETC f{};ULONG got=0;
+    while((hr=rendered.formats->Next(1,&f,&got))==S_OK){
+        if(f.ptd){CoTaskMemFree(f.ptd);return DV_E_FORMATETC;}
+        if(rendered.count==4||f.tymed!=TYMED_HGLOBAL||
+           (f.cfFormat!=w.s->png&&f.cfFormat!=CF_DIB&&f.cfFormat!=CF_DIBV5&&f.cfFormat!=CF_UNICODETEXT))return DV_E_FORMATETC;
+        auto& m=rendered.data[rendered.count];hr=w.remote->GetData(&f,&m);if(FAILED(hr))return hr;
+        if(m.tymed!=TYMED_HGLOBAL||!m.u.hGlobal||m.pUnkForRelease)return DV_E_TYMED;
+        rendered.ids[rendered.count++]=f.cfFormat;
+    }
+    if(hr!=S_FALSE||!rendered.count)return E_FAIL;
+    if(!OpenClipboard(w.s->window))return CLIPBRD_E_CANT_OPEN;
+    // Recheck under the OS clipboard lock; never empty a newer user's copy.
+    if(!w.s->active||GetClipboardSequenceNumber()!=w.sequence){CloseClipboard();return S_FALSE;}
+    if(!EmptyClipboard()){CloseClipboard();return CLIPBRD_E_CANT_EMPTY;}
+    hr=S_OK;
+    for(unsigned i=0;i<rendered.count;++i){
+        auto& m=rendered.data[i];
+        if(!SetClipboardData(rendered.ids[i],m.u.hGlobal)){hr=CLIPBRD_E_CANT_SET;break;}
+        // Windows now owns this allocation, including on a later partial failure.
+        m={};
+    }
+    w.sequence=GetClipboardSequenceNumber(); // capture while still locked
+    if(!CloseClipboard()&&SUCCEEDED(hr))hr=CLIPBRD_E_CANT_CLOSE;
+    return hr;
+}
+static void materializeImages(Window& w){
+    if(!w.imageFlush)return;
+    // Never flush somebody else's newer copy. File objects never enter this path:
+    // flushing their delayed streams would download whole files into memory.
+    if(!w.s->active||!w.remote||GetClipboardSequenceNumber()!=w.sequence){cancelImageFlush(w);return;}
+    w.applying=true;HRESULT hr=publishNativeImages(w);w.applying=false;
+    if(hr==S_FALSE){cancelImageFlush(w);return;}
+    if(SUCCEEDED(hr)){
+        cancelImageFlush(w);
+        log("image clipboard native-published (Windows-owned PNG/DIB ready)");
+    }else if(++w.flushAttempts<20){
+        SetTimer(w.s->window,3,100,nullptr);
+        fprintf(stderr,"WinHomeDesk CLIPBOARD image materialize retry=%u hr=0x%08lx\n",w.flushAttempts,(unsigned long)hr);fflush(stderr);
+    }else{
+        fprintf(stderr,"WinHomeDesk CLIPBOARD image materialize failed after retries hr=0x%08lx\n",(unsigned long)hr);fflush(stderr);cancelImageFlush(w);
+    }
+}
 static void advertise(Window& w) {
     auto s=w.s;if(!s->active||s->pendingOffer.load()!=0||w.applying)return;
+    UINT64 generation=s->generation.load();
     if(w.remote&&OleIsCurrentClipboard(w.remote)==S_OK)return;
     DWORD sequence=GetClipboardSequenceNumber();if(sequence==w.sequence)return;
     if(!OpenClipboard(s->window)){SetTimer(s->window,1,100,nullptr);return;}
+    // Native image publication replaces our OLE object. Windows may synthesize
+    // additional formats after CloseClipboard, so sequence equality alone is
+    // insufficient. Check ownership while locked, including sibling STA windows.
+    HWND owner=GetClipboardOwner();DWORD ownerPid=0;
+    if(owner)GetWindowThreadProcessId(owner,&ownerPid);
+    if((owner&&(owner==s->window||ownerPid==GetCurrentProcessId()))||
+       !s->active||s->pendingOffer.load()||generation!=s->generation){
+        CloseClipboard();return;
+    }
     auto snapshot=std::make_shared<Snapshot>();std::vector<std::wstring> paths;
+    const bool cells=IsClipboardFormatAvailable(CF_UNICODETEXT)&&localCells();
     if(IsClipboardFormatAvailable(CF_UNICODETEXT)) {
         snapshot->text=readText(GetClipboardData(CF_UNICODETEXT));
+    }
+    size_t imageBytes=0;
+    if(!cells)for(UINT format:{s->png,UINT(CF_DIBV5),UINT(CF_DIB)})if(format&&IsClipboardFormatAvailable(format)){
+        auto bytes=readImage(GetClipboardData(format),format,s->png);
+        if(bytes&&bytes->size()<=MAX_IMAGES-imageBytes){imageBytes+=bytes->size();snapshot->images[format]=std::move(bytes);}
+        else log("local image skipped (unsupported, invalid or oversized)");
     }
     if(IsClipboardFormatAvailable(CF_HDROP)) {
         HDROP drop=(HDROP)GetClipboardData(CF_HDROP);UINT count=drop?DragQueryFileW(drop,0xFFFFFFFF,nullptr,0):0;
         if(count<=MAX_FILES)for(UINT i=0;i<count;++i){UINT n=DragQueryFileW(drop,i,nullptr,0);if(n==0||n>32760)continue;std::vector<wchar_t> path(n+1);DragQueryFileW(drop,i,path.data(),n+1);paths.emplace_back(path.data());}
     }
+    sequence=GetClipboardSequenceNumber(); // includes local delayed rendering
     CloseClipboard();
     for(const auto& path:paths){size_t last=path.find_last_of(L"\\/");if(!addFile(*snapshot,path,path.substr(last==std::wstring::npos?0:last+1),0,s->stopped)){snapshot->files.clear();log("file snapshot unavailable (limit, access or reparse point)");break;}}
     if(!snapshot->files.empty()&&!validDescriptors(descriptors(*snapshot))){snapshot->files.clear();log("file list has conflicting names");}
     if(sequence!=GetClipboardSequenceNumber()){SetTimer(s->window,1,100,nullptr);return;}
-    ++s->generation;w.sequence=sequence;
+    if(!s->active||s->pendingOffer.load()||!s->generation.compare_exchange_strong(generation,generation+1))return;
+    w.sequence=sequence;
     if(w.remote){w.remote->Release();w.remote=nullptr;}
     {std::lock_guard<std::mutex> lock(s->data);s->local=snapshot;}
-    CLIPRDR_FORMAT formats[3]{};UINT n=0;
+    CLIPRDR_FORMAT formats[6]{};UINT n=0;
     if(!snapshot->text.empty())formats[n++].formatId=CF_UNICODETEXT;
-    std::lock_guard<std::mutex> lock(s->send);if(!s->channel)return;
+    for(const auto& image:snapshot->images)formats[n++]={image.first,image.first==s->png?const_cast<char*>("PNG"):nullptr};
+    std::lock_guard<std::mutex> lock(s->send);
+    if(!s->channel||!s->active||s->pendingOffer.load()||s->generation!=generation+1)return;
     if(!snapshot->files.empty()&&s->channel->streamFileClipEnabled){formats[n++]={s->descriptor,const_cast<char*>("FileGroupDescriptorW")};formats[n++]={s->contents,const_cast<char*>("FileContents")};}
-    fprintf(stderr,"WinHomeDesk CLIPBOARD local text=%u files=%zu\n",snapshot->text.empty()?0u:1u,snapshot->files.size());fflush(stderr);
-    CLIPRDR_FORMAT_LIST list{};list.common.msgType=CB_FORMAT_LIST;list.numFormats=n;list.formats=formats;(void)s->channel->ServerFormatList(s->channel,&list);
+    if(!n)return;
+    fprintf(stderr,"WinHomeDesk CLIPBOARD local text=%u files=%zu images=%zu image-bytes=%zu\n",snapshot->text.empty()?0u:1u,snapshot->files.size(),snapshot->images.size(),imageBytes);fflush(stderr);
+    CLIPRDR_FORMAT_LIST list{};list.common.msgType=CB_FORMAT_LIST;list.numFormats=n;list.formats=formats;
+    if(s->channel->ServerFormatList(s->channel,&list)!=0){w.sequence=sequence-1;SetTimer(s->window,1,100,nullptr);log("local announce failed; retry scheduled");}
+}
+static void discardIncoming(Window& w) {
+    if(w.incoming){UINT64 expected=w.incoming->generation;w.s->pendingOffer.compare_exchange_strong(expected,0);}
+    w.incoming.reset();w.text.clear();w.files.clear();w.images.clear();w.originalImages.clear();w.prepared=false;w.attempts=0;
+    KillTimer(w.s->window,2);
+}
+static void applyIncoming(Window& w) {
+    auto s=w.s;if(!w.incoming||w.applying)return;
+    auto& f=*w.incoming;
+    if(!f.text&&!f.files&&f.images.empty()){discardIncoming(w);return;}
+    if(!s->active||f.generation!=s->generation){discardIncoming(w);return;}
+    if(GetClipboardSequenceNumber()!=f.sequence){
+        log("local copy changed while receiving; keeping newer clipboard");discardIncoming(w);advertise(w);return;
+    }
+    // Format replies carry no request ID. Never reuse a timed-out slot until
+    // its late reply is drained. Local copies remain allowed during that wait.
+    if(s->poisoned){UINT64 expected=f.generation;s->pendingOffer.compare_exchange_strong(expected,0);return;}
+    s->pendingOffer=f.generation;
+    if(!w.prepared){
+        Formats attempt=f;
+        if(!prepare(s,attempt,w.text,w.files,&w.images)){
+            if(s->poisoned){UINT64 expected=f.generation;s->pendingOffer.compare_exchange_strong(expected,0);return;}
+            if(++w.attempts<8){SetTimer(s->window,2,150,nullptr);return;}
+            log("incoming offer unavailable after retries; clipboard preserved");discardIncoming(w);advertise(w);return;
+        }
+        // Keep the offered bytes for echo comparison. Normalization adds formats
+        // and changes bytes; comparing only that output can erase Excel's original
+        // rich clipboard when the same copy returns through another RDP session.
+        w.originalImages=w.images;
+        // Match the successful browser decode/re-copy path without a helper page.
+        // Never transform or flush mixed file offers; their streams stay lazy.
+        if(!attempt.files&&!w.images.empty()){
+            UINT width=0,height=0;HRESULT hr=normalizeImages(w.images,s->png,width,height);
+            if(SUCCEEDED(hr))fprintf(stderr,"WinHomeDesk CLIPBOARD image normalized PNG+DIB width=%u height=%u\n",width,height);
+            else fprintf(stderr,"WinHomeDesk CLIPBOARD image normalize unavailable hr=0x%08lx; original formats retained\n",(unsigned long)hr);
+            fflush(stderr);
+        }
+        f=std::move(attempt);w.prepared=true;
+    }
+    if(!s->active||f.generation!=s->generation){discardIncoming(w);return;}
+    if(GetClipboardSequenceNumber()!=f.sequence){discardIncoming(w);advertise(w);return;}
+    // Keep ownership for identical snapshots to avoid echoes across RDP sessions.
+    bool identical=false;
+    if(!f.deferredText&&(f.text||!w.images.empty())&&!f.files&&OpenClipboard(s->window)){
+        if(GetClipboardSequenceNumber()==f.sequence){
+            identical=!IsClipboardFormatAvailable(CF_HDROP)&&!IsClipboardFormatAvailable(s->descriptor);
+            if(f.text)identical=identical&&IsClipboardFormatAvailable(CF_UNICODETEXT)&&(readText(GetClipboardData(CF_UNICODETEXT))==w.text);
+            const auto sameImages=[&](const Images& expected){
+                if(expected.empty())return w.images.empty();
+                for(const auto& image:expected){
+                    auto local=IsClipboardFormatAvailable(image.first)?readImage(GetClipboardData(image.first),image.first,s->png):nullptr;
+                    if(!local||*local!=*image.second)return false;
+                }
+                return true;
+            };
+            if(identical&&!w.images.empty())identical=sameImages(w.originalImages)||sameImages(w.images);
+            // GetClipboardData can render a delayed format and change the sequence.
+            // While open, no other caller can replace the clipboard. Do not treat
+            // our own rendering as a newer user copy and drop the incoming image.
+            f.sequence=GetClipboardSequenceNumber();
+        }
+        CloseClipboard();
+    }
+    if(f.generation!=s->generation){discardIncoming(w);return;}
+    if(GetClipboardSequenceNumber()!=f.sequence){discardIncoming(w);advertise(w);return;}
+    if(identical){log(w.images.empty()?"identical text echo suppressed":"identical image/text echo suppressed");discardIncoming(w);return;}
+    auto* object=new RemoteData(s,f,w.text,w.files,w.images);
+    w.applying=true;HRESULT hr=OleSetClipboard(object);w.applying=false;
+    if(SUCCEEDED(hr)){
+        cancelImageFlush(w);
+        if(w.remote)w.remote->Release();w.remote=object;w.sequence=GetClipboardSequenceNumber();
+        if(!w.images.empty()&&!f.files){w.imageFlush=true;materializeImages(w);}
+        else log(f.deferredText?"text deferred (no image request)":"incoming clipboard published (format data ready)");
+        discardIncoming(w);
+    }else{
+        object->Release();
+        if(++w.attempts<20){SetTimer(s->window,2,100,nullptr);log("publish busy; retry scheduled");}
+        else{fprintf(stderr,"WinHomeDesk CLIPBOARD publish-failed after retries hr=0x%08lx\n",(unsigned long)hr);fflush(stderr);discardIncoming(w);advertise(w);}
+    }
 }
 static LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     auto* w=(Window*)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     if(msg==WM_NCCREATE){w=(Window*)((CREATESTRUCTW*)lp)->lpCreateParams;SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)w);}
     if(!w)return DefWindowProcW(hwnd,msg,wp,lp);
-    if(msg==WM_CLIPBOARDUPDATE||msg==WM_TIMER){KillTimer(hwnd,1);advertise(*w);return 0;}
+    if(msg==WM_TIMER&&wp==3){KillTimer(hwnd,3);materializeImages(*w);return 0;}
+    if(msg==RETRY||(msg==WM_TIMER&&wp==2)){KillTimer(hwnd,2);applyIncoming(*w);return 0;}
+    if(msg==WM_CLIPBOARDUPDATE||(msg==WM_TIMER&&wp==1)){KillTimer(hwnd,1);advertise(*w);return 0;}
     if(msg==APPLY){
         std::unique_ptr<Formats> f((Formats*)lp);auto s=w->s;
         if(!s->active||f->generation!=s->generation)return 0;
-        std::vector<BYTE> text,files;bool prepared=prepare(s,*f,text,files);
-        UINT64 expected=f->generation;s->pendingOffer.compare_exchange_strong(expected,0);
-        if(!s->active||f->generation!=s->generation)return 0;
-        if(GetClipboardSequenceNumber()!=f->sequence){log("local copy changed while receiving; keeping newer clipboard");advertise(*w);return 0;}
-        if(!prepared){log("incoming offer unavailable; clipboard not replaced");return 0;}
-        auto* object=new RemoteData(s,*f,std::move(text),std::move(files));
-        w->applying=true;HRESULT hr=OleSetClipboard(object);w->applying=false;
-        if(SUCCEEDED(hr)){if(w->remote)w->remote->Release();w->remote=object;w->sequence=GetClipboardSequenceNumber();log("incoming clipboard published (format data ready)");}
-        else{object->Release();fprintf(stderr,"WinHomeDesk CLIPBOARD publish-failed hr=0x%08lx\n",(unsigned long)hr);fflush(stderr);}
+        discardIncoming(*w);w->incoming=std::move(f);applyIncoming(*w);
         return 0;
     }
     if(msg==WM_CLOSE){DestroyWindow(hwnd);return 0;}
@@ -356,20 +563,36 @@ static DWORD WINAPI clipboardThread(void* arg) {
     MSG msg{};if(s->window&&WaitForSingleObject(s->stopped,0)==WAIT_OBJECT_0)DestroyWindow(s->window);
     if(s->window)while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     // Do not flush remote files on disconnect; pending streams fail through stopped.
+    discardIncoming(w);
+    cancelImageFlush(w);
     if(w.remote){if(OleIsCurrentClipboard(w.remote)==S_OK)OleSetClipboard(nullptr);w.remote->Release();}
     while(PeekMessageW(&msg,nullptr,APPLY,APPLY,PM_REMOVE))delete (Formats*)msg.lParam;
     OleUninitialize();return 0;
 }
 static UINT onCapabilities(CliprdrServerContext* c,const CLIPRDR_CAPABILITIES*) {
-    auto& s=state(c);s.active=true;fprintf(stderr,"WinHomeDesk CLIPBOARD ready text=Unicode files=streamed-copy lock=%u\n",c->canLockClipData?1u:0u);fflush(stderr);return 0;
+    auto& s=state(c);s.active=true;fprintf(stderr,"WinHomeDesk CLIPBOARD ready text=Unicode images=DIB/DIBV5/PNG files=streamed-copy lock=%u\n",c->canLockClipData?1u:0u);fflush(stderr);return 0;
+}
+static Formats offeredFormats(State& s,const CLIPRDR_FORMAT_LIST* list,bool streamFiles) {
+    Formats formats;auto* f=&formats;bool cells=false;
+    for(UINT32 i=0;i<list->numFormats;++i){auto& x=list->formats[i];if(x.formatId==CF_UNICODETEXT)f->text=x.formatId;
+        if(x.formatId>=0xc000&&cellFormat(x.formatName))cells=true;
+        if(x.formatId==CF_DIB||x.formatId==CF_DIBV5)f->images[x.formatId]=x.formatId;
+        if(s.png&&x.formatId>=0xC000&&x.formatName&&!strcmp(x.formatName,"PNG"))f->images[s.png]=x.formatId;
+        if(streamFiles&&x.formatName&&!strcmp(x.formatName,"FileGroupDescriptorW"))f->files=x.formatId;}
+    // RDCMan may filter out Excel's private formats. Treat a Unicode + DIB
+    // offer as values too. Never downgrade a failed text request to a picture.
+    if(f->text&&!f->files&&(cells||f->images.count(CF_DIB)||f->images.count(CF_DIBV5))){
+        f->images.clear();f->deferredText=true;
+        log(cells?"spreadsheet offer: Unicode on demand":"mixed text/bitmap offer: Unicode on demand");
+    }
+    return formats;
 }
 static UINT onList(CliprdrServerContext* c,const CLIPRDR_FORMAT_LIST* list) {
-    auto& s=state(c);auto f=std::make_unique<Formats>();
-    for(UINT32 i=0;i<list->numFormats;++i){auto& x=list->formats[i];if(x.formatId==CF_UNICODETEXT)f->text=x.formatId;
-        if(c->streamFileClipEnabled&&x.formatName&&!strcmp(x.formatName,"FileGroupDescriptorW"))f->files=x.formatId;}
-    fprintf(stderr,"WinHomeDesk CLIPBOARD remote text=%u files=%u\n",f->text?1u:0u,f->files?1u:0u);fflush(stderr);
+    auto& s=state(c);auto f=std::make_unique<Formats>(offeredFormats(s,list,c->streamFileClipEnabled));
+    fprintf(stderr,"WinHomeDesk CLIPBOARD remote text=%u files=%u images=%zu\n",f->text?1u:0u,f->files?1u:0u,f->images.size());fflush(stderr);
     f->generation=++s.generation;f->sequence=GetClipboardSequenceNumber();s.pendingOffer=f->generation;
-    {std::lock_guard<std::mutex> lock(s.data);s.local=std::make_shared<Snapshot>();}
+    // Retain the last advertised snapshot for in-flight peer requests. Receiving
+    // a new offer is not itself a successful replacement of the OS clipboard.
     CLIPRDR_FORMAT_LIST_RESPONSE response{};response.common.msgType=CB_FORMAT_LIST_RESPONSE;response.common.msgFlags=CB_RESPONSE_OK;
     {std::lock_guard<std::mutex> lock(s.send);(void)c->ServerFormatListResponse(c,&response);}
     if(PostMessageW(s.window,APPLY,0,(LPARAM)f.get()))f.release();else{s.pendingOffer=0;log("incoming clipboard queue failed");}return 0;
@@ -377,14 +600,15 @@ static UINT onList(CliprdrServerContext* c,const CLIPRDR_FORMAT_LIST* list) {
 static UINT onDataRequest(CliprdrServerContext* c,const CLIPRDR_FORMAT_DATA_REQUEST* request) {
     auto& s=state(c);std::vector<BYTE> bytes;
     {std::lock_guard<std::mutex> lock(s.data);if(request->requestedFormatId==CF_UNICODETEXT)bytes=s.local->text;
-        else if(request->requestedFormatId==s.descriptor&&!s.local->files.empty())bytes=descriptors(*s.local);}
+        else if(request->requestedFormatId==s.descriptor&&!s.local->files.empty())bytes=descriptors(*s.local);
+        else {auto i=s.local->images.find(request->requestedFormatId);if(i!=s.local->images.end())bytes=*i->second;}}
     CLIPRDR_FORMAT_DATA_RESPONSE response{};response.common.msgType=CB_FORMAT_DATA_RESPONSE;response.common.msgFlags=bytes.empty()?CB_RESPONSE_FAIL:CB_RESPONSE_OK;
     response.common.dataLen=(UINT32)bytes.size();response.requestedFormatData=bytes.data();
     std::lock_guard<std::mutex> lock(s.send);return c->ServerFormatDataResponse(c,&response);
 }
 static UINT onDataResponse(CliprdrServerContext* c,const CLIPRDR_FORMAT_DATA_RESPONSE* response) {
     auto& s=state(c);std::lock_guard<std::mutex> lock(s.data);
-    if(s.pending!=1){if(s.poisoned.exchange(false))log("late format reply drained; copy again");return 0;}s.responseOK=(response->common.msgFlags&CB_RESPONSE_OK)&&response->common.dataLen<=MAX_TEXT;
+    if(s.pending!=1){if(s.poisoned.exchange(false)){log("late format reply drained; retry latest offer");if(s.window)PostMessageW(s.window,RETRY,0,0);}return 0;}s.responseOK=(response->common.msgFlags&CB_RESPONSE_OK)&&response->common.dataLen<=s.responseLimit&&(!response->common.dataLen||response->requestedFormatData);
     if(s.responseOK&&response->common.dataLen)s.response.assign(response->requestedFormatData,response->requestedFormatData+response->common.dataLen);
     SetEvent(s.reply);return 0;
 }

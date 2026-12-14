@@ -34,5 +34,11 @@ int main(){
  CLIPRDR_LOCK_CLIPBOARD_DATA lock{};lock.common.msgType=CB_LOCK_CLIPDATA;lock.clipDataId=123;assert(c->ServerLockClipboardData(c,&lock)==0);assert(sent.size()==12&&sent[0]==CB_LOCK_CLIPDATA&&u32(sent.data()+8)==123);
  file.haveClipDataId=TRUE;file.clipDataId=123;assert(c->ServerFileContentsRequest(c,&file)==0);assert(sent.size()==36&&u32(sent.data()+4)==28&&u32(sent.data()+32)==123);
  CLIPRDR_UNLOCK_CLIPBOARD_DATA unlock{};unlock.common.msgType=CB_UNLOCK_CLIPDATA;unlock.clipDataId=123;assert(c->ServerUnlockClipboardData(c,&unlock)==0);assert(sent.size()==12&&sent[0]==CB_UNLOCK_CLIPDATA&&u32(sent.data()+8)==123);puts("PASS real DLL lock/tagged contents/unlock wire sequence");
+ req.requestedFormatId=CF_DIBV5;assert(c->ServerFormatDataRequest(c,&req)==0);assert(u32(sent.data()+8)==CF_DIBV5);
+ BITMAPV5HEADER header{};header.bV5Size=124;header.bV5Width=128;header.bV5Height=-128;header.bV5Planes=1;header.bV5BitCount=32;
+ std::vector<BYTE> pixels(124+128*128*4,0x42);memcpy(pixels.data(),&header,124);assert(packedDibLength(pixels.data(),pixels.size(),CF_DIBV5)==pixels.size());
+ s->pending=1;receive(c,CB_FORMAT_DATA_RESPONSE,pixels);assert(s->responseOK&&s->response==pixels);
+ req.requestedFormatId=0xE123;assert(c->ServerFormatDataRequest(c,&req)==0);assert(u32(sent.data()+8)==0xE123);
+ puts("PASS real DLL image-format request IDs and byte-exact fragmented DIBV5 response");
  assert(c->Close(c)==0);cliprdr_server_context_free(c);CloseHandle(eventHandle);puts("PASS real DLL format/file request wire headers and fragmented incoming responses");
 }

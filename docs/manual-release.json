@@ -1,0 +1,14 @@
+{
+  "version": "0.4.13-preview",
+  "reviewed_on": "2026-12-14",
+  "executable_sha256": "f4c17f9a5648f7789532f9a5d97cb751208ef013b8fac6f20435fcca41f24759",
+  "files": {
+    "index.html": "e776490a6276feb0b4ff60a950afbb2e15c3c16e0d2ca970e77265f56ef07d77",
+    "style.css": "380a02d6d626103e0a5fce74bee6dcb1d8f9cc4786a39f3ea50c84d1b86e18b9",
+    "app.js": "4dcc5cbd492e8b7df118b4073c3abca9a57f17314ef92f8b4a71a0f5d8010e54",
+    "content.js": "2b07c2fe054a642194eb2174472a0e441e2ad665458c471401ff66a00e260b46",
+    "prompts.js": "4e71353e972dd5b86ccc2d1bb37006a443efdf0777c6946180179e353fc6696b",
+    "icon.svg": "43870473e6c9cbb3ce1bfbc874e60c0109583248af0ba02f3317edf6d6535434",
+    "AI_AGENT_GUIDE.md": "6eb9baff474781519ad2006279b51ac20487fc284620f5e33c6b6face1f13f1f"
+  }
+}

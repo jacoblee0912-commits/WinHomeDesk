@@ -39,3 +39,7 @@ shadow.crt
 /work/rdp-import-tests/
 
 /work/monitor032-test/
+/manual-web/.openai/
+/manual-web/dist/.openai/
+/work/runtime*/
+/work/clipboard*-isolated.txt

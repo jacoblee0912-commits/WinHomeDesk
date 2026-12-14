@@ -19,6 +19,7 @@
 #include "surface_keyboard.h"
 #include "surface_monitors.h"
 #include "surface_display_watch.h"
+#include "surface_service_desktop.h"
 #include "../surface_perf.h"
 
 typedef struct {
@@ -39,15 +40,13 @@ typedef struct {
     SurfaceDxgi* dxgi[WHD_MAX_MONITORS];
     BOOL usingDxgi;
     BOOL haveFrame, strictDxgi;
+    BOOL serviceMode;
+    volatile LONG serviceReady;
+    CRITICAL_SECTION geometryLock;
 } SurfaceSubsystem;
 
 static BOOL desktop_available(void) {
-    HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-    WCHAR name[128] = {0}; DWORD needed = 0;
-    if (!d) return FALSE;
-    BOOL ok = GetUserObjectInformationW(d, UOI_NAME, name, sizeof(name), &needed);
-    CloseDesktop(d);
-    return ok && _wcsicmp(name, L"Default") == 0;
+    return whd_attach_input_desktop();
 }
 
 static BOOL decode_hex(const char* text, BYTE* data, size_t n) {
@@ -96,7 +95,9 @@ static BOOL record_input(rdpShadowClient* c,BOOL success) {
     return TRUE;
 }
 static BOOL keyboard(rdpShadowSubsystem* b,rdpShadowClient* c,UINT16 flags,UINT8 code) {
-    if (!desktop_available()) return FALSE;
+    SurfaceSubsystem* s=(SurfaceSubsystem*)b;
+    if(s->serviceMode&&!InterlockedCompareExchange(&s->serviceReady,0,0))return TRUE;
+    if (!desktop_available()) return s->serviceMode?TRUE:FALSE;
     INPUT events[2];
     DWORD targetThread=GetWindowThreadProcessId(GetForegroundWindow(),NULL);
     HKL layout=GetKeyboardLayout(targetThread);
@@ -117,19 +118,22 @@ static BOOL keyboard(rdpShadowSubsystem* b,rdpShadowClient* c,UINT16 flags,UINT8
             (flags & KBD_FLAGS_RELEASE)?1:0,sent,count);fflush(stderr);
         if(sent!=count)c->surfaceImeHeld=0;
     }
-    return record_input(c,sent==count);
+    return sent==count?record_input(c,TRUE):s->serviceMode;
 }
 static BOOL unicode_key(rdpShadowSubsystem* b,rdpShadowClient* c,UINT16 flags,UINT16 code) {
-    if (!desktop_available()) return FALSE;
+    SurfaceSubsystem* s=(SurfaceSubsystem*)b;
+    if(s->serviceMode&&!InterlockedCompareExchange(&s->serviceReady,0,0))return TRUE;
+    if (!desktop_available()) return s->serviceMode?TRUE:FALSE;
     INPUT e={0}; e.type=INPUT_KEYBOARD; e.u.ki.wScan=code; e.u.ki.dwFlags=KEYEVENTF_UNICODE;
     if (flags & KBD_FLAGS_RELEASE) e.u.ki.dwFlags |= KEYEVENTF_KEYUP;
-    return record_input(c,SendInput(1,&e,sizeof(e)) == 1);
+    return SendInput(1,&e,sizeof(e))==1?record_input(c,TRUE):s->serviceMode;
 }
 static BOOL mouse(rdpShadowSubsystem* base,rdpShadowClient* c,UINT16 flags,UINT16 x,UINT16 y) {
     SurfaceSubsystem* s=(SurfaceSubsystem*)base;
     BOOL inputDiagnostics=getenv("WINHOME_DESK_INPUT_DIAGNOSTICS")!=NULL;
     if(inputDiagnostics){fprintf(stderr,"SurfaceDesk INPUT_TEST received=%u,%u flags=0x%x\n",x,y,flags);fflush(stderr);}
-    if (!desktop_available()) return FALSE;
+    if(s->serviceMode&&!InterlockedCompareExchange(&s->serviceReady,0,0))return TRUE;
+    if (!desktop_available()) return s->serviceMode?TRUE:FALSE;
     INPUT e={0}; e.type=INPUT_MOUSE;
     if (flags & (PTR_FLAGS_WHEEL|PTR_FLAGS_HWHEEL)) {
         e.u.mi.dwFlags=(flags&PTR_FLAGS_WHEEL)?MOUSEEVENTF_WHEEL:MOUSEEVENTF_HWHEEL;
@@ -137,12 +141,14 @@ static BOOL mouse(rdpShadowSubsystem* base,rdpShadowClient* c,UINT16 flags,UINT1
         e.u.mi.mouseData=(DWORD)amount;
     } else {
         POINT point;
-        if(WaitForSingleObject(base->server->StopEvent,0)!=WAIT_TIMEOUT || !whd_geometry_unchanged(&s->layout,s->maxEdge)){SetEvent(base->server->StopEvent);return FALSE;}
-        BOOL positioned=whd_input_point(&s->layout,x,y,&point);
+        WhdLayout layout;EnterCriticalSection(&s->geometryLock);layout=s->layout;LeaveCriticalSection(&s->geometryLock);
+        if(WaitForSingleObject(base->server->StopEvent,0)!=WAIT_TIMEOUT)return FALSE;
+        if(!s->serviceMode&&!whd_geometry_unchanged(&layout,s->maxEdge)){SetEvent(base->server->StopEvent);return FALSE;}
+        BOOL positioned=whd_input_point(&layout,x,y,&point);
         if(positioned) {
             int vx=GetSystemMetrics(SM_XVIRTUALSCREEN),vy=GetSystemMetrics(SM_YVIRTUALSCREEN);
             int vw=GetSystemMetrics(SM_CXVIRTUALSCREEN),vh=GetSystemMetrics(SM_CYVIRTUALSCREEN);
-            if(vw<2||vh<2)return FALSE;
+            if(vw<2||vh<2)return s->serviceMode;
             e.u.mi.dx=(LONG)(((int64_t)(point.x-vx)*65536+32768)/vw);
             e.u.mi.dy=(LONG)(((int64_t)(point.y-vy)*65536+32768)/vh);
             e.u.mi.dwFlags=MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_MOVE|MOUSEEVENTF_VIRTUALDESK;
@@ -154,7 +160,7 @@ static BOOL mouse(rdpShadowSubsystem* base,rdpShadowClient* c,UINT16 flags,UINT1
     }
     UINT sent=SendInput(1,&e,sizeof(e));
     if(inputDiagnostics){fprintf(stderr,"SurfaceDesk INPUT_TEST normalized=%ld,%ld injected=%u error=%lu\n",e.u.mi.dx,e.u.mi.dy,sent,sent?0:GetLastError());fflush(stderr);}
-    return record_input(c,sent==1);
+    return sent==1?record_input(c,TRUE):s->serviceMode;
 }
 static UINT32 monitors(MONITOR_DEF* m,UINT32 count) {
     if (!count) return 0;
@@ -322,9 +328,63 @@ static DWORD WINAPI deliver(LPVOID arg) {
     }
     return 0;
 }
+/* The service keeps its RDP listener and client alive. Only capture resources
+ * and each input thread's desktop association change across secure desktops. */
+static void service_drop_capture(SurfaceSubsystem* s) {
+    drop_dxgi(s);
+    if(s->memory&&s->previous)SelectObject(s->memory,s->previous);
+    if(s->bitmap)DeleteObject(s->bitmap);
+    if(s->memory)DeleteDC(s->memory);
+    if(s->screen)ReleaseDC(NULL,s->screen);
+    s->memory=NULL;s->screen=NULL;s->bitmap=NULL;s->previous=NULL;s->pixels=NULL;
+}
+static BOOL service_create_capture(SurfaceSubsystem* s) {
+    WhdLayout next;
+    if(!whd_attach_input_desktop()||!whd_layout_read(&next,FALSE,s->maxEdge)||next.count!=1)return FALSE;
+    /* Fixed RDP canvas keeps the negotiated session unchanged. Scale the
+     * current primary display into it, including temporary mode changes. */
+    next.width=s->width;next.height=s->height;
+    next.items[0].stream=(RECT){0,0,s->width,s->height};
+    EnterCriticalSection(&s->geometryLock);s->layout=next;LeaveCriticalSection(&s->geometryLock);
+    s->sourceWidth=next.bounds.right-next.bounds.left;s->sourceHeight=next.bounds.bottom-next.bounds.top;
+    s->screen=GetDC(NULL);if(!s->screen)return FALSE;
+    s->memory=CreateCompatibleDC(s->screen);
+    BITMAPINFO bi={0};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=s->width;bi.bmiHeader.biHeight=-s->height;
+    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
+    s->bitmap=CreateDIBSection(s->screen,&bi,DIB_RGB_COLORS,(void**)&s->pixels,NULL,0);
+    if(!s->memory||!s->bitmap||!s->pixels)return FALSE;
+    s->previous=SelectObject(s->memory,s->bitmap);SetStretchBltMode(s->memory,HALFTONE);SetBrushOrgEx(s->memory,0,0,NULL);
+    HRESULT hr=S_OK;s->dxgi[0]=surface_dxgi_create_output(next.items[0].handle,s->sourceWidth,s->sourceHeight,s->width,s->height,&hr);
+    s->usingDxgi=s->dxgi[0]!=NULL;s->strictDxgi=FALSE;
+    fprintf(stderr,"WinHomeDesk SERVICE_DESKTOP capture=ready backend=%s canvas=%dx%d connection=retained\n",s->usingDxgi?"dxgi":"gdi",s->width,s->height);fflush(stderr);return TRUE;
+}
+static DWORD WINAPI capture_service(LPVOID arg) {
+    SurfaceSubsystem* s=arg;HANDLE stop=s->base.server->StopEvent;
+    HANDLE changed=CreateEventW(NULL,TRUE,FALSE,NULL);HWND watch=NULL;
+    if(!changed){SetEvent(stop);return 1;}
+    BOOL announced=FALSE;
+    while(WaitForSingleObject(stop,0)==WAIT_TIMEOUT) {
+        if(watch)whd_display_watch_pump(watch);
+        BOOL rebind=!s->memory||!whd_input_desktop_available()||WaitForSingleObject(changed,0)==WAIT_OBJECT_0;
+        if(rebind) {
+            InterlockedExchange(&s->serviceReady,0);
+            if(!announced){fprintf(stderr,"WinHomeDesk SERVICE_DESKTOP capture=transition input=paused connection=retained\n");fflush(stderr);announced=TRUE;}
+            if(watch){DestroyWindow(watch);watch=NULL;}service_drop_capture(s);ResetEvent(changed);
+            if(!service_create_capture(s)){service_drop_capture(s);WaitForSingleObject(stop,250);continue;}
+            watch=whd_display_watch_new(changed);
+            if(!watch){service_drop_capture(s);WaitForSingleObject(stop,250);continue;}
+        }
+        int copied=capture_frame(s);
+        if(copied>0){surface_latest_put(s->latest,s->pixels,surface_perf_now());InterlockedExchange(&s->serviceReady,1);announced=FALSE;}
+        else if(copied<0){InterlockedExchange(&s->serviceReady,0);SetEvent(changed);}
+        if(!surface_pacer_wait(s->captureTimer,stop,s->frameInterval))break;
+    }
+    InterlockedExchange(&s->serviceReady,0);if(watch)DestroyWindow(watch);service_drop_capture(s);CloseHandle(changed);return 0;
+}
 static int init(rdpShadowSubsystem* base) {
     SurfaceSubsystem* s=(SurfaceSubsystem*)base;
     whd_dpi_aware();
+    s->serviceMode=whd_service_follow_input();
     if (!desktop_available()) return -1;
     const char* edge=getenv("SURFACE_DESK_MAX_EDGE");s->maxEdge=edge?atoi(edge):1920;
     if(!whd_layout_read(&s->layout,whd_all_monitors(),s->maxEdge))return -1;
@@ -344,6 +404,7 @@ static int init(rdpShadowSubsystem* base) {
     fprintf(stderr,"SurfaceDesk PACER clock=qpc timer=%s\n",highResolution?"high-resolution":"standard");
     s->latest=surface_latest_new((size_t)s->width*s->height*4);
     if(!s->latest)return -1;
+    if(s->serviceMode){fprintf(stderr,"WinHomeDesk SERVICE_DESKTOP mode=follow-input connection=persistent\n");fflush(stderr);return 1;}
     s->screen=GetDC(NULL); s->memory=CreateCompatibleDC(s->screen);
     BITMAPINFO bi={0}; bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth=s->width; bi.bmiHeader.biHeight=-s->height;
@@ -362,7 +423,7 @@ static int start(rdpShadowSubsystem* base) {
     s->deliveryThread=CreateThread(NULL,0,deliver,s,0,NULL);
     if(!s->deliveryThread)return -1;
     fprintf(stderr,"SurfaceDesk PIPELINE mode=latest pending_limit=1 capture_independent=1\n");
-    s->thread=CreateThread(NULL,0,capture,s,0,NULL);
+    s->thread=CreateThread(NULL,0,s->serviceMode?capture_service:capture,s,0,NULL);
     if(!s->thread)return -1;
     if(surface_audio_enabled()) {
         s->audioThread=CreateThread(NULL,0,surface_audio_thread,base,0,NULL);
@@ -389,9 +450,10 @@ static int uninit(rdpShadowSubsystem* base) {
     if(s->screen) ReleaseDC(NULL,s->screen);
     s->bitmap=NULL;s->memory=NULL;s->screen=NULL;s->pixels=NULL;return 1;
 }
-static void destroy(rdpShadowSubsystem* base) { if(base) { uninit(base);free(base); } }
+static void destroy(rdpShadowSubsystem* base) { if(base) { uninit(base);DeleteCriticalSection(&((SurfaceSubsystem*)base)->geometryLock);free(base); } }
 static rdpShadowSubsystem* create(void) {
     SurfaceSubsystem* s=calloc(1,sizeof(*s)); if(!s) return NULL;
+    InitializeCriticalSection(&s->geometryLock);
     s->base.Authenticate=authenticate; s->base.KeyboardEvent=keyboard;
     s->base.UnicodeKeyboardEvent=unicode_key; s->base.MouseEvent=mouse;
     return &s->base;

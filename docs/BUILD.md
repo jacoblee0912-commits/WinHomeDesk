@@ -1,4 +1,4 @@
-﻿# 빌드와 테스트
+# 빌드와 테스트
 
 **한국어** | [English](BUILD.en.md)
 
@@ -94,3 +94,54 @@ Clipboard file locking and COM wait regression (no OS clipboard changes):
 ```powershell
 python work/test037.py --compiler <clang++.exe> --runtime <packaged-engine-directory>
 ```
+
+
+## 현재 통합판 패키징과 매뉴얼 필수 포함
+
+이후 배포는 `work/package043.py`를 사용합니다. 과거 버전용 패키저는 재현용 기록이며 현재 릴리스에 사용하지 않습니다.
+
+1. 프로그램과 관련 사용 문서, `manual-web/dist/content.js`, `prompts.js`, 버전/날짜를 함께 갱신합니다.
+2. 최종 실행 파일을 빌드한 뒤 매뉴얼 내용을 검토합니다.
+3. 다음 명령을 실행합니다. 날짜와 입력 ZIP/출력 폴더는 실제 릴리스에 맞게 지정합니다.
+
+```powershell
+python work/prepare_manual.py --reviewed-on 2026-11-08
+python work/test_manual_package.py
+python work/package043.py --base outputs/release046/WinHomeDesk-0.4.6-preview-Windows-x64.zip --output outputs/release046-manual
+```
+
+패키저는 `docs/manual-release.json`의 실행 파일 해시·버전·매뉴얼 파일 해시를 검사합니다. 내용 변경 후 검토 기록이 오래되었거나 필수 파일이 빠졌다면 실패합니다. 이 검사는 문서 내용을 자동으로 작성하거나 정확성을 대신 검토하지 않습니다.
+
+배포 ZIP의 `Manual.html`을 열면 오프라인 매뉴얼을 볼 수 있습니다. `Manual/AI_AGENT_GUIDE.md`도 필수 포함합니다. 모든 매뉴얼 파일은 최종 SHA256 목록과 ZIP 무결성 검증 대상입니다. 웹 매뉴얼은 `manual-web/.openai/hosting.json`의 기존 Sites 프로젝트에 별도로 갱신하고 공개 범위를 유지합니다.
+
+## 0.4.7 clipboard engine rebuild
+
+Rebuild the native engine with `work/Build.ps1`, then run `python work/test047.py --compiler <clang++.exe> --runtime <staged-engine-folder>`.
+The regression suite does not change the user's clipboard. Use `python work/package043.py --base <verified-base.zip> --native-build work/build --output <empty-output-folder>` to include the rebuilt engine and all FreeRDP/WinPR DLLs. The reviewed manual gate still applies.
+
+## 0.4.8 image clipboard regression
+
+Rebuild the native engine and GUI. Run `python work/test048.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`.
+The suite validates DIB/DIBV5/PNG bytes, remote PNG IDs, malformed/oversized inputs, publication retries, duplicate suppression and text/file compatibility. OS clipboard tests require an isolated window station; if unavailable, they report SKIP and never write the interactive clipboard. Package with `work/package043.py --native-build work/build` and the reviewed manual gate.
+
+## 0.4.9 browser image readiness
+
+Run `python work/test049.py --compiler <clang++.exe> --runtime <packaged-engine-directory>` after rebuilding. Added tests verify bounded image materialization retries, newer clipboard ownership cancellation, persistent bytes, and exclusion of file-streaming objects. Real browser/editor verification is separate.
+
+## 0.4.10 image normalization
+
+The shadow clipboard bridge links the Windows system `windowscodecs` library. Run `python work/test050.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Tests use actual WIC codecs with mocked clipboard ownership; they never write the user clipboard. Actual Naver Blog direct pasting remains a field check.
+
+## 0.4.11 native image publication
+
+Run `python work/test051.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Actual WIC codecs are exercised; clipboard publication boundaries are mocked to avoid user clipboard changes. Tests include partial SetClipboardData failure, locked sequence recheck, mixed text/image, transient contention and newer-copy cancellation. Record server Chrome recopy success separately from direct server-paste verification.
+
+## 0.4.12 rich local clipboard echo protection
+
+Run `python work/test052.py --compiler <clang++.exe> --runtime <packaged-engine-directory>`. Added tests retain private application-format handles across three peer echoes with real WIC normalization, and verify that genuinely new text/images still publish. This is not an actual Excel UI test.
+
+## 0.4.13 Excel clipboard
+
+`python work/test053.py --compiler <clang++.exe> --runtime <engine>`
+
+지연 요청, 셀 값 유지, 소유자 검사와 기존 클립보드 시험을 실행합니다. 격리 환경이 없으면 OS 시험만 생략합니다.
