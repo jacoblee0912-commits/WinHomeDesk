@@ -24,6 +24,7 @@ class TestSeparateMonitors032 {
    if(device!="DISPLAY1" && device!="DISPLAY3")return 3;
    if(Environment.GetEnvironmentVariable("SURFACE_DESK_AUDIO")!=(device=="DISPLAY1"?"1":"0"))return 4;
    if(Environment.GetEnvironmentVariable("WINHOME_DESK_CLIPBOARD")!=(device=="DISPLAY1"?"1":"0"))return 8;
+   if(Environment.GetEnvironmentVariable("WINHOME_DESK_REPLACE_SESSION")!="1"||Array.IndexOf(args,"/max-connections:1")<0)return 9;
    if(!Environment.GetEnvironmentVariable("SURFACE_DESK_DATA").EndsWith("port-"+port))return 5;
    try {
     var listener=new TcpListener(IPAddress.Loopback,port);listener.Start();
@@ -51,11 +52,14 @@ class TestSeparateMonitors032 {
   string self=Assembly.GetExecutingAssembly().Location;
   Application.EnableVisualStyles();
   using(var f=new SurfaceDesk(false,true)) {
+   f.StartPosition=FormStartPosition.Manual;f.Location=new Point(-20000,-20000);f.ShowInTaskbar=false;
    f.Show();Application.DoEvents();Field<ComboBox>(f,"addresses").SelectedItem="127.0.0.1";
+   Field<DesktopOptions>(f,"preferences").ReplaceSession=true;
    Field<ComboBox>(f,"monitorScope").SelectedIndex=2;
    Field<CheckBox>(f,"consent").Checked=true;
    f.ApplyLanguage("en");f.ApplyLanguage("ko");Check(Field<ComboBox>(f,"monitorScope").SelectedIndex==2 && Field<CheckBox>(f,"consent").Checked,"language preserves separate mode and consent");
    Check(((DesktopOptions)Call(f,"CurrentOptions",false)).MonitorScope=="separate","startup saves separate mode");
+   Check(((DesktopOptions)Call(f,"CurrentOptions",false)).ReplaceSession,"language and startup preserve replacement policy");
    typeof(SurfaceDesk).GetField("monitorReport",flags).SetValue(f,report);
    foreach(string lang in new[]{"ko","en"}) {f.ApplyLanguage(lang);Application.DoEvents();using(var bitmap=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(bitmap,new Rectangle(Point.Empty,f.Size));bitmap.Save(Path.Combine(dir,"separate-"+lang+".png"));}}
    // All fake listeners use loopback; never invoke remote input or touch real credentials/settings.

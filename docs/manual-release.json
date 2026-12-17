@@ -1,14 +1,14 @@
 {
-  "version": "0.4.13-preview",
-  "reviewed_on": "2026-12-14",
-  "executable_sha256": "f4c17f9a5648f7789532f9a5d97cb751208ef013b8fac6f20435fcca41f24759",
+  "version": "0.4.14-preview",
+  "reviewed_on": "2026-12-17",
+  "executable_sha256": "3b896bc2c65679650873d566d52171d0f1fa393fc5ef6c70eb67c65f04a8a6d9",
   "files": {
-    "index.html": "e776490a6276feb0b4ff60a950afbb2e15c3c16e0d2ca970e77265f56ef07d77",
-    "style.css": "380a02d6d626103e0a5fce74bee6dcb1d8f9cc4786a39f3ea50c84d1b86e18b9",
+    "index.html": "b5ac7ce4451f4b186dd625b7922a5de9b569f0d89ba4f26450b7ac243514fba3",
+    "style.css": "09ebdb0de469f80b36d5bd081f32bbc3e1d2cf3735d2de24ff35a9124bf81faa",
     "app.js": "4dcc5cbd492e8b7df118b4073c3abca9a57f17314ef92f8b4a71a0f5d8010e54",
-    "content.js": "2b07c2fe054a642194eb2174472a0e441e2ad665458c471401ff66a00e260b46",
-    "prompts.js": "4e71353e972dd5b86ccc2d1bb37006a443efdf0777c6946180179e353fc6696b",
+    "content.js": "161664d072da745786b0cd037dacba4c8bfbbc9ea7f4775dd13346c0ddff6936",
+    "prompts.js": "a838a72f7c4571da4552948ebc41def8952f7993bb755780de02ba64175583be",
     "icon.svg": "43870473e6c9cbb3ce1bfbc874e60c0109583248af0ba02f3317edf6d6535434",
-    "AI_AGENT_GUIDE.md": "6eb9baff474781519ad2006279b51ac20487fc284620f5e33c6b6face1f13f1f"
+    "AI_AGENT_GUIDE.md": "689e3d69b34918f556a48ab93469936506f408cae4f10ea72da902f35fdc24a8"
   }
 }

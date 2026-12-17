@@ -31,6 +31,7 @@
 #include <winpr/interlocked.h>
 
 #include <freerdp/log.h>
+#include <freerdp/error.h>
 #include <freerdp/utils/gfx.h>
 #include <freerdp/channels/drdynvc.h>
 
@@ -244,7 +245,13 @@ static void shadow_client_context_free(freerdp_peer* peer, rdpContext* context)
 
 	server = client->server;
 	if (server && server->clients)
+    {
+        ArrayList_Lock(server->clients);
+        if (server->whdOwner == client) server->whdOwner = NULL;
+        if (server->whdPending == client) server->whdPending = NULL;
 		ArrayList_Remove(server->clients, (void*)client);
+        ArrayList_Unlock(server->clients);
+    }
 
 	shadow_encoder_free(client->encoder);
 
@@ -334,7 +341,7 @@ static BOOL shadow_client_context_new(freerdp_peer* peer, rdpContext* context)
 
 	client->inLobby = TRUE;
 	client->mayView = server->mayView;
-	client->mayInteract = server->mayInteract;
+	client->mayInteract = FALSE; /* Grant input only after PostConnect authentication. */
 
 	if (!InitializeCriticalSectionAndSpinCount(&(client->lock), 4000))
 		goto fail;
@@ -526,6 +533,58 @@ static BOOL shadow_send_desktop_resize(rdpShadowClient* client)
 }
 
 WINPR_ATTR_NODISCARD
+static BOOL whd_claim_session(rdpShadowClient* client)
+{
+    rdpShadowServer* server = client->server;
+    if (!server->whdReplaceEnabled) return TRUE;
+    if (!server->authentication || !client->surfaceAppAuthenticated) return FALSE;
+
+    ArrayList_Lock(server->clients);
+    if (server->whdPending || WaitForSingleObject(server->StopEvent, 0) != WAIT_TIMEOUT)
+    {
+        ArrayList_Unlock(server->clients);
+        return FALSE;
+    }
+    rdpShadowClient* old = server->whdOwner;
+    if (!old || old == client)
+    {
+        server->whdOwner = client;
+        ArrayList_Unlock(server->clients);
+        return TRUE;
+    }
+    /* The previous peer's own I/O thread closes its channels and transport.
+     * Never touch its context once the list lock has been released. */
+    server->whdPending = client;
+    InterlockedExchange(&old->whdReplaced, 1);
+    if (!MessageQueue_PostQuit(old->MsgQueue, 0))
+    {
+        InterlockedExchange(&old->whdReplaced, 0);
+        server->whdPending = NULL;
+        ArrayList_Unlock(server->clients);
+        return FALSE;
+    }
+    ArrayList_Unlock(server->clients);
+    fprintf(stderr, "WinHomeDesk SESSION replacement requested after authentication\n");
+    fflush(stderr);
+    const ULONGLONG start = GetTickCount64();
+    for (;;)
+    {
+        const BOOL stop = WaitForSingleObject(server->StopEvent, 10) != WAIT_TIMEOUT;
+        ArrayList_Lock(server->clients);
+        if (stop || GetTickCount64() - start >= 8000 || !server->whdOwner)
+        {
+            const BOOL ready = !stop && !server->whdOwner;
+            if (ready) server->whdOwner = client;
+            server->whdPending = NULL;
+            ArrayList_Unlock(server->clients);
+            fprintf(stderr, "WinHomeDesk SESSION replacement %s\n", ready ? "complete" : "cancelled or timed out");
+            fflush(stderr);
+            return ready;
+        }
+        ArrayList_Unlock(server->clients);
+    }
+}
+
 static BOOL shadow_client_post_connect(freerdp_peer* peer)
 {
 	int authStatus = 0;
@@ -598,7 +657,7 @@ static BOOL shadow_client_post_connect(freerdp_peer* peer)
 			authStatus = subsystem->Authenticate(subsystem, client, Username, Domain, Password);
 		}
 
-		if (authStatus < 0)
+		if (authStatus <= 0)
 		{
 			WLog_ERR(TAG, "client authentication failure: %d", authStatus);
 			return FALSE;
@@ -606,6 +665,9 @@ static BOOL shadow_client_post_connect(freerdp_peer* peer)
 		client->surfaceAppAuthenticated = TRUE;
 	}
 
+    if (!whd_claim_session(client))
+        return FALSE;
+    client->mayInteract = server->mayInteract;
     /* Open data channels only after application-password authentication succeeds. */
     fprintf(stderr,"SurfaceDesk SESSION security_protocol=%" PRIu32 " client_build=%" PRIu32 " depth=%" PRIu32 "\n",
             freerdp_settings_get_uint32(settings,FreeRDP_SelectedProtocol),
@@ -2842,13 +2904,9 @@ static DWORD WINAPI shadow_client_thread(LPVOID arg)
 	if ((!client->vcm) || (!subsystem->updateEvent))
 		goto out;
 
-	UpdateSubscriber = shadow_multiclient_get_subscriber(subsystem->updateEvent);
-
-	if (!UpdateSubscriber)
-		goto out;
-
-	UpdateEvent = shadow_multiclient_getevent(UpdateSubscriber);
-	WINPR_ASSERT(UpdateEvent);
+    /* An authenticating peer must not join the frame barrier while waiting
+     * for its predecessor to finish encoding and release its subscriber. */
+    const ULONGLONG handshakeStart = GetTickCount64();
 
 	ChannelEvent = WTSVirtualChannelManagerGetEventHandle(client->vcm);
 	WINPR_ASSERT(ChannelEvent);
@@ -2865,9 +2923,16 @@ static DWORD WINAPI shadow_client_thread(LPVOID arg)
 	{
 		HANDLE events[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
 		DWORD nCount = 0;
-		events[nCount++] = UpdateEvent;
+        if (!UpdateSubscriber && peer->connected)
+        {
+            UpdateSubscriber = shadow_multiclient_get_subscriber(subsystem->updateEvent);
+            if (!UpdateSubscriber) goto fail;
+            UpdateEvent = shadow_multiclient_getevent(UpdateSubscriber);
+            WINPR_ASSERT(UpdateEvent);
+        }
+        if (UpdateEvent) events[nCount++] = UpdateEvent;
 		{
-			DWORD tmp = peer->GetEventHandles(peer, &events[nCount], 64 - nCount);
+			DWORD tmp = peer->GetEventHandles(peer, &events[nCount], MAXIMUM_WAIT_OBJECTS - nCount - 3);
 
 			if (tmp == 0)
 			{
@@ -2887,12 +2952,15 @@ static DWORD WINAPI shadow_client_thread(LPVOID arg)
 			events[nCount++] = gfxevent;
 #endif
 
-		status = WaitForMultipleObjects(nCount, events, FALSE, INFINITE);
+        const BOOL authenticating = server->whdReplaceEnabled && !peer->connected;
+        if (authenticating && GetTickCount64() - handshakeStart >= 60000) goto fail;
+		status = WaitForMultipleObjects(nCount, events, FALSE, authenticating ? 1000 : INFINITE);
 
-		if (status == WAIT_FAILED)
+        if (status == WAIT_TIMEOUT) continue;
+		if (status == WAIT_FAILED || InterlockedCompareExchange(&client->whdReplaced, 0, 0))
 			goto fail;
 
-		if (WaitForSingleObject(UpdateEvent, 0) == WAIT_OBJECT_0)
+		if (UpdateEvent && WaitForSingleObject(UpdateEvent, 0) == WAIT_OBJECT_0)
 		{
 			/* The UpdateEvent means to start sending current frame. It is
 			 * triggered from subsystem implementation and it should ensure
@@ -3150,6 +3218,21 @@ fail:
 	}
 
 out:
+    if (peer->connected && InterlockedCompareExchange(&client->whdReplaced, 0, 0))
+    {
+        freerdp_set_error_info(context->rdp, ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION);
+        if (!peer->Close(peer)) WLog_WARN(TAG, "Could not send session replacement notice");
+        else
+        {
+            /* Allow pending writes and the disconnect reason to reach the peer
+             * before TLS teardown, without dispatching more user input. */
+            for (unsigned attempt = 0; attempt < 10; ++attempt)
+            {
+                if (peer->IsWriteBlocked(peer) && peer->DrainOutputBuffer(peer) < 0) break;
+                if (WaitForSingleObject(server->StopEvent, 10) != WAIT_TIMEOUT) break;
+            }
+        }
+    }
 	WINPR_ASSERT(peer->Disconnect);
 	peer->Disconnect(peer);
 	freerdp_peer_context_free(peer);
@@ -3182,7 +3265,9 @@ BOOL shadow_client_accepted(freerdp_listener* listener, freerdp_peer* peer)
 	client = (rdpShadowClient*)peer->context;
 	WINPR_ASSERT(client);
 
-	if (!(client->thread = CreateThread(nullptr, 0, shadow_client_thread, client, 0, nullptr)))
+    /* The worker can release client before CreateThread returns. */
+    HANDLE thread = CreateThread(nullptr, 0, shadow_client_thread, client, 0, nullptr);
+	if (!thread)
 	{
 		freerdp_peer_context_free(peer);
 		return FALSE;
@@ -3190,8 +3275,7 @@ BOOL shadow_client_accepted(freerdp_listener* listener, freerdp_peer* peer)
 	else
 	{
 		/* Close the thread handle to make it detached. */
-		(void)CloseHandle(client->thread);
-		client->thread = nullptr;
+		(void)CloseHandle(thread);
 	}
 
 	return TRUE;

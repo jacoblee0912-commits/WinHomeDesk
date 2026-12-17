@@ -1068,6 +1068,19 @@ static BOOL shadow_server_check_peer_restrictions(freerdp_listener* listener)
 	rdpShadowServer* server = (rdpShadowServer*)listener->info;
 	WINPR_ASSERT(server);
 
+    if (server->whdReplaceEnabled)
+    {
+        /* One owner plus at most one handshake. A second handshake cannot
+         * supersede a replacement that is still draining the old connection. */
+        ArrayList_Lock(server->clients);
+        const size_t count = ArrayList_Count(server->clients);
+        const BOOL allow = !server->whdPending &&
+            (count == 0 || (count == 1 && server->whdOwner));
+        ArrayList_Unlock(server->clients);
+        if (!allow)
+            WLog_WARN(TAG, "WinHomeDesk connection change in progress");
+        return allow;
+    }
 	if (server->maxClientsConnected > 0)
 	{
 		const size_t count = ArrayList_Count(server->clients);
@@ -1084,6 +1097,10 @@ static BOOL shadow_server_check_peer_restrictions(freerdp_listener* listener)
 int shadow_server_init(rdpShadowServer* server)
 {
 	int status = 0;
+    const char* replace = getenv("WINHOME_DESK_REPLACE_SESSION");
+    server->whdReplaceEnabled = server->authentication && server->maxClientsConnected == 1 &&
+                                replace && strcmp(replace, "1") == 0;
+    fprintf(stderr, "WinHomeDesk SESSION replace=%s\n", server->whdReplaceEnabled ? "on" : "off");
 	if (!winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT))
 		return -1;
 	if (!WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi()))

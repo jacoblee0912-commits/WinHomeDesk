@@ -99,3 +99,10 @@ Run `python work/test052.py --compiler <clang++.exe> --runtime <packaged-engine-
 `python work/test053.py --compiler <clang++.exe> --runtime <engine>`
 
 Runs deferred request, cell value and owner checks with prior clipboard regressions. The OS clipboard test is skipped if isolation is unavailable.
+
+## 0.4.14-preview
+
+Run these two checks in sequence using a built surface-probe and the packaged engine. Add --built to overlay the local native build in a temporary copy. The --gfx check briefly displays a small rectangle to test H.264 updates. Each test uses 127.0.0.1:13390 and does not install the service.
+
+    python work/test054.py --engine outputs/release0414/WinHomeDesk-0.4.14-preview/engine
+    python work/test054.py --engine outputs/release0414/WinHomeDesk-0.4.14-preview/engine --gfx

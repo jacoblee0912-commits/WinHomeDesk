@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("WinHomeDesk")]
 [assembly: System.Reflection.AssemblyProduct("WinHomeDesk")]
-[assembly: System.Reflection.AssemblyVersion("0.4.13.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.14.0")]
 public sealed partial class SurfaceDesk : Form {
     readonly TextBox password = new TextBox();
     readonly ComboBox addresses = new ComboBox();
@@ -32,7 +32,7 @@ public sealed partial class SurfaceDesk : Form {
     string root = AppDomain.CurrentDomain.BaseDirectory;
     public SurfaceDesk() : this(false,false) {}
     public SurfaceDesk(bool startup,bool test) {
-        Text=L.T("WinHomeDesk — 독립 RDP 서버 0.4.13-preview · 실험 버전");
+        Text=L.T("WinHomeDesk — 독립 RDP 서버 0.4.14-preview · 실험 버전");
         ClientSize=new Size(790,980); MinimumSize=Size; Font=new Font("맑은 고딕",10);
         StartPosition=FormStartPosition.CenterScreen;
         Label heading=new Label {Text=L.T("내 서피스 화면을 RDCMan으로 연결"),Font=new Font(Font,FontStyle.Bold),AutoSize=true,Location=new Point(22,20)};

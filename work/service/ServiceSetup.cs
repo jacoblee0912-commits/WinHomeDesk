@@ -73,23 +73,29 @@ internal sealed class ServiceSetup:Form {
     readonly Label status=new Label {AutoSize=false};
     internal ServiceSetup():this(null){}
     internal ServiceSetup(ServiceDraft draft){
-        Text="WinHomeDesk — 추가 서비스 설정 / Additional service settings";Font=new Font("맑은 고딕",10);ClientSize=new Size(820,535);StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
+        Text="WinHomeDesk — 추가 서비스 설정 / Additional service settings";Font=new Font("맑은 고딕",10);ClientSize=new Size(820,570);StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
         var intro=new Label {Text="관리자 서비스 모드 / Administrator service mode\n현재 창의 값을 가져옵니다 · 사용자 surface · 앱 암호 16자 이상\nImport current settings · user surface · app password, at least 16 characters",Location=new Point(20,18),Size=new Size(720,66)};Controls.Add(intro);
         AddField("수신 IPv4 / Bind IPv4",address,95);AddField("접속 포트 / Port",port,133);AddField("앱 전용 암호 / App password",password,171);
         fps.Items.AddRange(new object[]{20,30,45});fps.SelectedIndex=0;edge.Items.AddRange(new object[]{0,1280,1440,1920,2560});edge.SelectedItem=1920;
         AddField("목표 FPS / Target FPS",fps,209);AddField("긴 변 px (0=원본/original)",edge,247);
         consent.AutoSize=false;consent.SetBounds(20,285,780,50);Controls.Add(consent);
-        Controls.Add(new Label {Text="화면 전환 시 연결을 유지하고 화면·입력을 전환합니다. (실기 검증 필요)\nKeep connection on desktop transitions. Preview: primary monitor; clipboard/audio disabled.",Location=new Point(20,342),Size=new Size(780,50)});
-        var install=new Button {Text="설치·설정 저장 / Install & save",Location=new Point(20,403),Size=new Size(260,34)};
-        install.Click+=delegate{if(!consent.Checked){MessageBox.Show(this,"공유 허용을 선택하세요. / Select the consent checkbox.");return;}Run(delegate {var s=ServiceSettings.Create(password.Text,address.Text,(int)port.Value,(int)fps.SelectedItem,(int)edge.SelectedItem);ServiceInstall.Install(s,AppDomain.CurrentDomain.BaseDirectory);password.Clear();MessageBox.Show(this,"서비스가 시작되었습니다. 다른 PC에서 서버의 실제 IP와 포트 "+s.Port+"로 연결하세요.\nService started. Connect to this PC's real IP, port "+s.Port+".\n같은 포트의 일반 서버는 중지한 상태로 두세요. / Keep the regular server stopped when using the same port.");});};Controls.Add(install);
-        var remove=new Button {Text="서비스 삭제 / Remove service",Location=new Point(300,403),Size=new Size(240,34)};
+        var replace=new CheckBox {Name="ReplaceSession",Text="새 접속 인증 성공 시 기존 서비스 연결 끊기 / Replace active session after authentication",AutoSize=true,Location=new Point(20,339)};
+        bool readFailed=false;
+        try{if(File.Exists(ServicePaths.Config))replace.Checked=ServicePaths.Load().ReplaceSession;}
+        catch(Exception){readFailed=true;} // Keep removal available even with a damaged service file.
+        Controls.Add(replace);
+        Controls.Add(new Label {Text="화면 전환 시 연결을 유지하고 화면·입력을 전환합니다. (실기 검증 필요)\nKeep connection on desktop transitions. Preview: primary monitor; clipboard/audio disabled.",Location=new Point(20,377),Size=new Size(780,50)});
+        var install=new Button {Text="설치·설정 저장 / Install & save",Location=new Point(20,438),Size=new Size(260,34)};
+        install.Click+=delegate{if(!consent.Checked){MessageBox.Show(this,"공유 허용을 선택하세요. / Select the consent checkbox.");return;}Run(delegate {var s=ServiceSettings.Create(password.Text,address.Text,(int)port.Value,(int)fps.SelectedItem,(int)edge.SelectedItem);s.ReplaceSession=replace.Checked;ServiceInstall.Install(s,AppDomain.CurrentDomain.BaseDirectory);password.Clear();MessageBox.Show(this,"서비스가 시작되었습니다. 다른 PC에서 서버의 실제 IP와 포트 "+s.Port+"로 연결하세요.\nService started. Connect to this PC's real IP, port "+s.Port+".\n같은 포트의 일반 서버는 중지한 상태로 두세요. / Keep the regular server stopped when using the same port.");});};Controls.Add(install);
+        var remove=new Button {Text="서비스 삭제 / Remove service",Location=new Point(300,438),Size=new Size(240,34)};
         remove.Click+=delegate{Run(delegate{ServiceInstall.ConfirmRemove(this);});};Controls.Add(remove);
-        status.SetBounds(20,454,780,60);Controls.Add(status);RefreshStatus();
+        status.SetBounds(20,489,780,60);Controls.Add(status);RefreshStatus();
         if(draft!=null){
             draft.Validate();address.Text=draft.Address;port.Value=draft.Port;password.Text=draft.Password;
             fps.SelectedItem=draft.Fps;edge.SelectedItem=draft.MaxEdge;
             status.Text+="\n현재 WinHomeDesk 창의 값을 불러왔습니다. / Loaded from the current WinHomeDesk window.";
         }
+        if(readFailed)status.Text+="\n기존 연결 교체 설정을 읽지 못했습니다. / Could not load the replacement setting.";
         try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
     }
     void AddField(string text,Control control,int y){Controls.Add(new Label {Text=text,Location=new Point(20,y+3),Size=new Size(250,25)});control.SetBounds(280,y,420,27);Controls.Add(control);}

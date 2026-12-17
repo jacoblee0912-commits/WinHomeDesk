@@ -46,15 +46,20 @@ class TestIntegration041 {
                     Check(options.Controls["RemoveService"] is Button,"service removal action available without changing regular settings");
                     Check(options.Controls["ServiceOptions"] is Button,"service available only as an additional settings action");
                     Check(options.Controls["LoginStartup"] is CheckBox && options.Controls["ClipboardEnabled"] is CheckBox,"existing startup and clipboard settings retained");
+                    var replace=(CheckBox)options.Controls["ReplaceSession"];
+                    Check(!replace.Checked&&replace.Text.Contains("기존 연결"),"regular server replacement defaults off");
                     Render(options,args[1]+"-options.png");
+                    Check(replace.Right<options.ClientSize.Width&&replace.Bottom<options.Controls["ServiceOptions"].Top,"Korean replacement checkbox fits");
                 }
                 using(var service=(Form)Activator.CreateInstance(assembly.GetType("ServiceSetup",true),true))Render(service,args[1]+"-service.png");
                 Render(form,args[1]+"-main.png");
                 type.GetMethod("ApplyLanguage").Invoke(form,new object[]{"en"});
-                Check(form.Text.Contains("0.4.4-preview")&&form.Text.Contains("RDP server"),"English main title translated");
+                Check(form.Text.Contains("0.4.14-preview")&&form.Text.Contains("RDP server"),"English main title translated");
                 using(var options=(Form)type.GetMethod("CreateOptionsDialog",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(form,new[]{registration})){
                     Check(options.Controls["ServiceOptions"].Text.StartsWith("Sign-in"),"additional settings action translated");
                     Render(options,args[1]+"-options-en.png");
+                    var replace=(CheckBox)options.Controls["ReplaceSession"];
+                    Check(replace.Text.StartsWith("Replace")&&replace.Right<options.ClientSize.Width&&replace.Bottom<options.Controls["ServiceOptions"].Top,"English replacement checkbox fits");
                 }
                 Render(form,args[1]+"-main-en.png");
                 ((ComboBox)Field(form,"addresses")).SelectedItem="127.0.0.1";

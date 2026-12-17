@@ -1,4 +1,10 @@
-# WinHomeDesk 0.4.3-preview — Optional service
+# WinHomeDesk 0.4.14-preview — Optional service
+
+## Optional service connection replacement
+
+The service has its own setting, off by default. Open the sign-in, lock and UAC service settings in the updated app. Verify the service address, port and app password, consent to screen control, select **Replace active session after authentication** and choose **Install · save**. Finish ongoing transfers first because this restarts the service.
+
+A newly authenticated client on the same service port automatically disconnects the previous one without confirmation. File transfers may stop. Share credentials only with trusted users. Service installation and replacement on the lock and UAC screens still require device testing.
 
 Windows x64 service preview for sign-in, lock and UAC desktops. **Keeping the same RDP connection across desktop transitions is a requirement. The implementation is built, but real SYSTEM desktop transition tests remain pending.** This is separate from the published portable 0.3.7 release.
 

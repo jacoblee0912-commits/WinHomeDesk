@@ -12,6 +12,7 @@ public sealed class DesktopOptions {
     public bool StartServerAtLogin=false, AudioEnabled=true;
     public bool RightAltHangul=true;
     public bool ClipboardEnabled=true;
+    public bool ReplaceSession=false;
     public bool StartupElevated=false;
     public string Language="ko";
     public string MonitorScope="legacy";

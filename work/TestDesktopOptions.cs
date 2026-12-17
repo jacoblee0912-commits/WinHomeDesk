@@ -16,6 +16,9 @@ class TestDesktopOptions {
         Check(store.Load().RightAltHangul,"legacy settings default");
         Check(store.Load().RdcManPath=="","legacy settings client path default");
         Check(!store.Load().StartupElevated,"legacy settings do not opt into elevation");
+        Check(!store.Load().ReplaceSession,"legacy settings keep active connection");
+        store.Save(new DesktopOptions {ReplaceSession=true});Check(store.Load().ReplaceSession,"replace session preference roundtrip");
+        Console.WriteLine("PASS regular connection policy defaults off and persists");
         store.Save(new DesktopOptions {StartupElevated=true});Check(store.Load().StartupElevated,"elevated startup preference roundtrip");
         var clientOptions=new DesktopOptions {RdcManPath=Path.Combine(dir,"RDCMan.exe")};store.Save(clientOptions);
         Check(store.Load().RdcManPath==clientOptions.RdcManPath,"RDCMan path roundtrip");

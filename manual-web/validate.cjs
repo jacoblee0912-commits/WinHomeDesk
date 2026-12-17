@@ -13,4 +13,7 @@ const forbidden=[/PrivateKey\s*=\s*[A-Za-z0-9+/]{20}/,/password\s*[:=]\s*[^\s<]{
 for(const file of fs.readdirSync('dist')){const data=fs.readFileSync('dist/'+file,'utf8');for(const pattern of forbidden)assert(!pattern.test(data),'unexpected credential-like data in '+file);}
 console.log(`PASS ${pages.length} articles, ${new Set(pages.map(p=>p.group)).size} categories, ${diags.length} diagnosis nodes, internal links, syntax and credential-pattern audit.`);
 
-assert.equal(scope.window.AI_PROMPTS.length,22);assert(fs.existsSync("dist/AI_AGENT_GUIDE.md"));
+assert(pages.find(p=>p.id==='replace').html.includes('SESSION replace=on'));
+assert(diags.find(d=>d.id==='occupied').link==='replace');
+assert(scope.window.AI_RECIPES.some(r=>r[0]==='replace'));
+assert.equal(scope.window.AI_PROMPTS.length,23);assert(fs.existsSync("dist/AI_AGENT_GUIDE.md"));

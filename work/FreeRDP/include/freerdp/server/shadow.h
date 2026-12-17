@@ -150,6 +150,7 @@ extern "C"
         BOOL surfaceAppAuthenticated;
         BYTE surfaceImeHeld;
         UINT64 surfaceAudioSent, surfaceAudioDropped, surfaceAudioReport;
+        LONG whdReplaced;
 	};
 
 	struct rdp_shadow_server
@@ -197,6 +198,10 @@ extern "C"
 	    UINT32 reservedAV1[2];
 #endif
 		BOOL h264HwAccel; /** @since version 3.32.0 */
+        /* Session ownership is guarded by the clients list lock. */
+        BOOL whdReplaceEnabled;
+        rdpShadowClient* whdOwner;
+        rdpShadowClient* whdPending;
 	};
 
 	struct rdp_shadow_surface

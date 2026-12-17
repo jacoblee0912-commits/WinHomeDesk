@@ -19,7 +19,10 @@ static unsigned gfxDecoded, lastCodec;
 static pcRdpgfxSurfaceCommand decode_surface;
 static UINT decoded_surface(RdpgfxClientContext* context,const RDPGFX_SURFACE_COMMAND* cmd) {
     UINT rc=decode_surface(context,cmd);
-    if(rc==0){gfxDecoded++;lastCodec=cmd->codecId;}
+    if(rc==0){
+        gfxDecoded++;lastCodec=cmd->codecId;
+        if(getenv("SURFACE_PROBE_PROGRESS")){printf("PROBE decoded=%u\n",gfxDecoded);fflush(stdout);}
+    }
     return rc;
 }
 static void channel_connected(void* context, const ChannelConnectedEventArgs* e) {
@@ -41,7 +44,10 @@ static BOOL pre(freerdp* i) {
 }
 static BOOL begin(rdpContext* c) { c->gdi->primary->hdc->hwnd->invalid->null=TRUE;return TRUE; }
 static BOOL end(rdpContext* c) {
-    if(!c->gdi->primary->hdc->hwnd->invalid->null) frames++;
+    if(!c->gdi->primary->hdc->hwnd->invalid->null) {
+        frames++;
+        if(getenv("SURFACE_PROBE_PROGRESS")){printf("PROBE frame=%u\n",frames);fflush(stdout);}
+    }
     return TRUE;
 }
 static BOOL resize(rdpContext* c) {
@@ -81,7 +87,8 @@ int main(int argc,char**argv) {
     freerdp_settings_set_uint32(s,FreeRDP_ServerPort,13390);
     freerdp_settings_set_string(s,FreeRDP_Username,argc==3?argv[2]:"surface");
     freerdp_settings_set_string(s,FreeRDP_Password,testPassword?testPassword:argv[1]);
-    freerdp_settings_set_bool(s,FreeRDP_NlaSecurity,FALSE);
+    if(!freerdp_settings_set_bool(s,FreeRDP_NlaSecurity,getenv("SURFACE_PROBE_NLA")!=NULL) ||
+       !freerdp_settings_set_bool(s,FreeRDP_SupportErrorInfoPdu,TRUE))return 2;
     freerdp_settings_set_bool(s,FreeRDP_ExtSecurity,FALSE);
     freerdp_settings_set_bool(s,FreeRDP_RdpSecurity,FALSE);
     freerdp_settings_set_bool(s,FreeRDP_TlsSecurity,TRUE);
@@ -163,6 +170,7 @@ int main(int argc,char**argv) {
             }
             if(!durationSetting && frames>=2)break;
         }
+        printf("PROBE disconnect_info=%u\n",freerdp_error_info(i));
         freerdp_disconnect(i);
         if(mouseTest||monitorTest)SetCursorPos(original.x,original.y);
     }

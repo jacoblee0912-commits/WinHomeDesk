@@ -13,6 +13,7 @@ using System.Xml;
 using System.Xml.Serialization;
 
 public sealed class ServiceSettings {
+    public bool ReplaceSession=false;
     public string Address="0.0.0.0",Salt,Hash,NtHash;
     public int Port=3391,Fps=20,MaxEdge=1920;
     public void Validate(){
@@ -93,6 +94,7 @@ internal static class ServicePaths {
     internal static Dictionary<string,string> EngineEnvironment(ServiceSettings s,string desktop){
         if(!ServiceNative.AllowedDesktop(desktop))throw new ArgumentException("Unsupported desktop");s.Validate();var env=EnvironmentForChild();
         env["WINHOME_DESK_SERVICE_DESKTOP"]="follow-input";env["SURFACE_DESK_SALT"]=s.Salt;env["SURFACE_DESK_HASH"]=s.Hash;env["WINHOME_DESK_NT_HASH"]=s.NtHash;
+        env["WINHOME_DESK_REPLACE_SESSION"]=s.ReplaceSession?"1":"0";
         env["SURFACE_DESK_DATA"]=Data;env["SURFACE_DESK_CAPTURE"]="auto";env["SURFACE_DESK_MAX_EDGE"]=s.MaxEdge.ToString();env["SURFACE_DESK_FPS"]=s.Fps.ToString();env["SURFACE_DESK_GPU"]="1";
         // Never expose clipboard data or audio from the SYSTEM service desktop.
         env["WINHOME_DESK_CLIPBOARD"]="0";env["SURFACE_DESK_AUDIO"]="0";env["SURFACE_DESK_ALL_MONITORS"]="0";env["WINHOME_DESK_RALT_HANGUL"]="1";return env;

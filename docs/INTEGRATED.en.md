@@ -1,4 +1,22 @@
-# WinHomeDesk 0.4.13-preview
+# WinHomeDesk 0.4.14-preview
+
+## Connect from another PC while a session is active
+
+By default the server refuses a second connection. To allow a new authenticated connection to take over, change the setting on the **host PC**.
+
+1. Exit the old app from the system tray. Extract the entire updated ZIP and run WinHomeDesk.exe.
+2. In Settings, select **Replace the current connection after authentication (restart server)**, save and restart the regular server.
+3. From a different PC, connect in RDCMan using the same address and port. After successful app authentication, the previous client disconnects and the new client sees the same Windows desktop. An incorrect password leaves the original connection active.
+
+Anyone with valid app credentials can take over without confirmation from the current user. Windows stays signed in. File transfers may stop. Other monitor ports and the optional service are independent. If two clients repeatedly replace each other, stop automatic reconnection on the previous client.
+
+Check the startup log for SESSION replace=on and look for SESSION replacement complete after a switch. A third attempt can be refused during a switch. Wait and retry.
+
+## Optional service connection replacement
+
+The service has its own setting, off by default. Open the sign-in, lock and UAC service settings in the updated app. Verify the service address, port and app password, consent to screen control, select **Replace active session after authentication** and choose **Install · save**. Finish ongoing transfers first because this restarts the service.
+
+A newly authenticated client on the same service port automatically disconnects the previous one without confirmation. File transfers may stop. Share credentials only with trusted users. Service installation and replacement on the lock and UAC screens still require device testing.
 
 ## 0.4.13 Excel paste on the monitoring PC
 

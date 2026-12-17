@@ -145,3 +145,10 @@ Run `python work/test052.py --compiler <clang++.exe> --runtime <packaged-engine-
 `python work/test053.py --compiler <clang++.exe> --runtime <engine>`
 
 지연 요청, 셀 값 유지, 소유자 검사와 기존 클립보드 시험을 실행합니다. 격리 환경이 없으면 OS 시험만 생략합니다.
+
+## 0.4.14-preview
+
+로컬 서버 교체 시험은 빌드한 surface-probe와 배포 폴더의 engine을 사용합니다. --built는 로컬에서 다시 빌드한 엔진을 덮어 쓴 임시 복사본으로 시험합니다. --gfx는 H.264 시험 중 작은 사각형을 잠시 표시해 화면 갱신을 확인합니다. 두 명령은 127.0.0.1:13390을 차례로 사용합니다. 실제 서비스는 설치하지 않습니다.
+
+    python work/test054.py --engine outputs/release0414/WinHomeDesk-0.4.14-preview/engine
+    python work/test054.py --engine outputs/release0414/WinHomeDesk-0.4.14-preview/engine --gfx

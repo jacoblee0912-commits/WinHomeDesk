@@ -88,6 +88,7 @@ public sealed partial class SurfaceDesk {
             var p=new Process {StartInfo=new ProcessStartInfo(exe,args) {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8},EnableRaisingEvents=true};
             var session=new MonitorSession {Process=p,Connection=connection};
             var env=p.StartInfo.EnvironmentVariables;
+            env["WINHOME_DESK_REPLACE_SESSION"]=preferences.ReplaceSession?"1":"0";
             env["SURFACE_DESK_SALT"]=saltText;env["SURFACE_DESK_HASH"]=hashText;env["WINHOME_DESK_NT_HASH"]=ntHash;
             // Separate listeners never race to generate or update the same TLS certificate.
             env["SURFACE_DESK_DATA"]=MonitorDataDirectory(connection);

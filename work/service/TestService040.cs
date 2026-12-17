@@ -17,6 +17,9 @@ internal static class TestService040 {
   s.Address="127.0.0.1 /port:1234";Reject(()=>s.Validate(),"argument injection address rejected");s.Address="127.0.0.1";
   s.Port=0;Reject(()=>s.Validate(),"invalid port rejected");s.Port=3391;
   var env=ServicePaths.EngineEnvironment(s,"Winlogon");
+  Check(env["WINHOME_DESK_REPLACE_SESSION"]=="0","service default keeps active connection");
+  s.ReplaceSession=true;
+  Check(ServicePaths.EngineEnvironment(s,"Default")["WINHOME_DESK_REPLACE_SESSION"]=="1"&&ServicePaths.EngineArgs(s).Contains("/max-connections:1"),"optional service requests authenticated single-session replacement");
   Check(env["WINHOME_DESK_SERVICE_INSTALL"]==ServicePaths.Install&&env["WINHOME_DESK_SERVICE_DATA"]==ServicePaths.Data,"resolved paths passed to profile-less SYSTEM workers");
   Check(env["WINHOME_DESK_SERVICE_DESKTOP"]=="follow-input"&&env["WINHOME_DESK_CLIPBOARD"]=="0"&&env["SURFACE_DESK_AUDIO"]=="0","secure engine environment and desktop data isolation");
   Check(!ServicePaths.EngineArgs(s).Contains(s.Hash)&&!ServicePaths.EngineArgs(s).Contains(s.NtHash),"credentials excluded from process command line");

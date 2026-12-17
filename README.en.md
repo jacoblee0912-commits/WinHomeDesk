@@ -4,14 +4,14 @@
 
 WinHomeDesk is an experimental FreeRDP server that shares the current Windows 11 Home x64 desktop with RDCMan or Remote Desktop Connection. It uses the existing session and leaves Windows system files unchanged.
 
-## 0.4.13-preview
+## 0.4.14-preview
 
-[Windows x64 download](https://github.com/jacoblee0912-commits/WinHomeDesk/releases/tag/v0.4.13-preview) · [Usage](docs/INTEGRATED.en.md) · [Clipboard troubleshooting](docs/CLIPBOARD.en.md)
+[Windows x64 download](https://github.com/jacoblee0912-commits/WinHomeDesk/releases/tag/v0.4.14-preview) · [Usage](docs/INTEGRATED.en.md) · [Clipboard troubleshooting](docs/CLIPBOARD.en.md)
 
-- Excel values from the monitoring PC are requested on the first remote read. Unicode text takes priority over DIB previews in file-free mixed offers. Transfer the workbook to retain formulas and formatting.
-- Share text, images and files. Load multiple RDG files and save a combined file with existing settings.
+- **Take over a connection from another PC.** On the host, enable **Replace the current connection after authentication** in Settings, save and restart the regular server. Configure the optional service separately.
+- Off by default. When enabled, a new client with valid app credentials can replace the active connection on the same port without confirmation. Windows stays signed in. File transfers may stop.
+- Local FreeRDP checks covered default refusal, invalid credentials, successive replacements and reconnects with TLS and NLA over bitmap and H.264. Testing with RDCMan on two PCs and service transitions on secure desktops is pending.
 - Exit the old tray app on each server, extract the entire ZIP to a new folder, start the app and reconnect. Open `Manual.html` for the offline Korean manual.
-- 64 clipboard regression checks passed. One isolated Windows clipboard check was skipped. Live Excel and RDCMan validation is pending.
 
 > Regular mode shares the signed-in desktop. Sign-in, lock and UAC transitions in the [optional service](docs/SERVICE.en.md) still need hardware testing. The service disables clipboard sharing and audio. Use a trusted LAN or VPN.
 
